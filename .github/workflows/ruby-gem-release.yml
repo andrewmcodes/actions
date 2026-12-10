@@ -4,10 +4,10 @@ on:
   workflow_call:
     inputs:
       ruby-version:
-        description: Ruby version for ruby/setup-ruby. "ruby" means the latest stable release; ".ruby-version" or ".tool-versions" read the gem's version file.
+        description: Ruby version for ruby/setup-ruby. Empty uses the gem's .ruby-version, .tool-versions or mise.toml when one exists, and the latest stable Ruby otherwise.
         type: string
         required: false
-        default: ruby
+        default: ""
       config-file:
         description: Path to the Release Please config file, relative to the repository root.
         type: string
@@ -82,10 +82,10 @@ jobs:
           PUBLISH: ${{ inputs.publish-rubygems }}
           RELEASES_CREATED: ${{ steps.release.outputs.releases_created }}
           PATHS_RELEASED: ${{ steps.release.outputs.paths_released }}
-          CREATED: ${{ inputs.working-directory == '.' && steps.release.outputs.release_created || steps.release.outputs[format('{0}--release_created', inputs.working-directory)] }} # jactionlint ignore=obfuscation
-          TAG: ${{ inputs.working-directory == '.' && steps.release.outputs.tag_name || steps.release.outputs[format('{0}--tag_name', inputs.working-directory)] }} # jactionlint ignore=obfuscation
-          VERSION: ${{ inputs.working-directory == '.' && steps.release.outputs.version || steps.release.outputs[format('{0}--version', inputs.working-directory)] }} # jactionlint ignore=obfuscation
-          SHA: ${{ inputs.working-directory == '.' && steps.release.outputs.sha || steps.release.outputs[format('{0}--sha', inputs.working-directory)] }} # jactionlint ignore=obfuscation
+          CREATED: ${{ inputs.working-directory == '.' && steps.release.outputs.release_created || steps.release.outputs[format('{0}--release_created', inputs.working-directory)] }}
+          TAG: ${{ inputs.working-directory == '.' && steps.release.outputs.tag_name || steps.release.outputs[format('{0}--tag_name', inputs.working-directory)] }}
+          VERSION: ${{ inputs.working-directory == '.' && steps.release.outputs.version || steps.release.outputs[format('{0}--version', inputs.working-directory)] }}
+          SHA: ${{ inputs.working-directory == '.' && steps.release.outputs.sha || steps.release.outputs[format('{0}--sha', inputs.working-directory)] }}
         run: |
           case "$PACKAGE_PATH" in
             "" | /* | ./* | */ | *..*)
@@ -149,10 +149,26 @@ jobs:
             echo "::notice::Packaging $TAG_NAME at $head, not the pushed commit $GITHUB_SHA."
           fi
 
+      - name: Choose the Ruby version
+        id: ruby
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          REQUESTED: ${{ inputs.ruby-version }}
+        run: |
+          if [ -n "$REQUESTED" ]; then
+            version="$REQUESTED"
+          elif [ -f .ruby-version ] || [ -f .tool-versions ] || [ -f mise.toml ]; then
+            version="default"
+          else
+            version="ruby"
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "Using ruby-version: $version"
+
       - name: Set up Ruby
         uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
-          ruby-version: ${{ inputs.ruby-version }}
+          ruby-version: ${{ steps.ruby.outputs.version }}
           working-directory: ${{ inputs.working-directory }}
 
       - name: Install gems

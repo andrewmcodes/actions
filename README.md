@@ -111,7 +111,7 @@ The publish job checks out `refs/tags/<tag>` (not the branch head), fails if tha
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `ruby-version` | `ruby` | Passed to `ruby/setup-ruby`. `ruby` is the latest stable release; `.ruby-version` or `.tool-versions` read the gem's file. |
+| `ruby-version` | `""` | Ruby for the publish job. Empty uses the gem's `.ruby-version`, `.tool-versions` or `mise.toml` when `working-directory` has one, and the latest stable Ruby otherwise. Any `ruby/setup-ruby` version works, such as `"3.3"` or `ruby`. |
 | `config-file` | `release-please-config.json` | Release Please config path, from the repository root. |
 | `manifest-file` | `.release-please-manifest.json` | Release Please manifest path, from the repository root. |
 | `working-directory` | `.` | The gem's directory. Must equal the gem's package key in the Release Please config, written the same way (`gems/my_gem`, not `./gems/my_gem` or `gems/my_gem/`). If Release Please releases a different package, the run fails when publishing is on and warns when it is off. |
@@ -141,9 +141,36 @@ GitHub checks a reusable workflow's permissions before it evaluates any `if:`, s
 - Commit the Release Please config and manifest. Keep the manifest's current version when moving to this workflow; Release Please reads it to decide what to release next.
 - Release PRs opened with `GITHUB_TOKEN` do not trigger other workflows, so CI does not run on them automatically. That matches an inline Release Please workflow that uses `GITHUB_TOKEN`.
 
+### Minimal caller
+
+Every input has a default, so a gem at the repository root with the standard Release Please files (`release-please-config.json` and `.release-please-manifest.json`) needs no `with:` at all. This caller opens release PRs and creates releases on pushes to `main`. Add `publish-rubygems: true` once the gem has a Trusted Publisher; publishing is the only behavior that must be turned on.
+
+```yml
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-caller-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  release:
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    uses: andrewmcodes/actions/.github/workflows/ruby-gem-release.yml@<full-commit-sha> # main
+```
+
 ### Example: release-please-demo
 
-This replaces the inline job in [release-please-demo's `release.yml`](https://github.com/andrewmcodes/release-please-demo/blob/main/.github/workflows/release.yml). The name, `push` to `main` trigger, `GITHUB_TOKEN`, Release Please config and manifest, and `ruby-version: ruby` stay the same. The `concurrency` block is new. Replace `<full-commit-sha>` with a 40-character commit SHA of this repository.
+This replaces the inline job in [release-please-demo's `release.yml`](https://github.com/andrewmcodes/release-please-demo/blob/main/.github/workflows/release.yml). The name, `push` to `main` trigger, `GITHUB_TOKEN`, Release Please config and manifest, and `ruby-version: ruby` stay the same; `ruby-version` is kept explicit so the demo keeps using the latest stable Ruby even if it adds a version file later. The `concurrency` block is new. Replace `<full-commit-sha>` with a 40-character commit SHA of this repository.
 
 ```yml
 name: release
@@ -238,6 +265,7 @@ Publishing is off because `publish-rubygems` is not set. Add `publish-rubygems: 
 - Have exactly one `*.gemspec` in `working-directory`, whose version equals the version Release Please releases.
 - Load Bundler's gem tasks (`require "bundler/gem_tasks"`) and have `rake` in its bundle.
 - Use a tag that equals Bundler's release tag, `v<version>` by default: set `"include-v-in-tag": true` and `"include-component-in-tag": false`. For component tags such as `other_gem-v1.4.0`, set `Bundler::GemHelper.tag_prefix = "other_gem-"` in the Rakefile.
+- If `Gemfile.lock` is committed, list the Linux platform in it (`bundle lock --add-platform x86_64-linux`). Like `ruby/setup-ruby`'s `bundler-cache`, the publish job installs in deployment mode, and a lockfile with only macOS platforms fails there.
 - Keep a committed `Gemfile.lock` current, including the gem's own version in its `PATH` section. Release Please does not update it, and deployment mode stops on a stale lockfile before anything is built. Gems that do not commit `Gemfile.lock` are unaffected.
 
 When Bundler's tag already exists, `rake release` does not create or push a tag; it builds the gem and pushes it to RubyGems.org. If the tag does not match, Bundler tries to create and push its own tag. The publish job's read-only token makes that push fail, and the task stops before the gem is pushed.
