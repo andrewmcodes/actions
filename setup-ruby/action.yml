@@ -6,6 +6,19 @@ inputs:
     description: "Whether to check out the repository"
     required: false
     default: "false"
+  ruby-version:
+    description: "Ruby version for ruby/setup-ruby. Empty reads .ruby-version, .tool-versions or mise.toml, where a mise value of latest means the latest stable Ruby."
+    required: false
+    default: ""
+  working-directory:
+    description: "Directory to run in, relative to the repository root"
+    required: false
+    default: "."
+
+outputs:
+  ruby-version:
+    description: "The Ruby version that was installed"
+    value: ${{ steps.setup-ruby.outputs.ruby-version }}
 
 runs:
   using: "composite"
@@ -14,7 +27,26 @@ runs:
       if: ${{ inputs.checkout == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+    - name: 💎 Resolve Ruby version
+      id: resolve
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        RUBY_VERSION_INPUT: ${{ inputs.ruby-version }}
+      run: |
+        set -euo pipefail
+        version="default"
+        if [ -n "$RUBY_VERSION_INPUT" ]; then
+          version="$RUBY_VERSION_INPUT"
+        elif [ ! -f .ruby-version ] && [ ! -f .tool-versions ] && [ -f mise.toml ] && grep -Eq "^[[:space:]]*ruby[[:space:]]*=[[:space:]]*[\"']latest[\"']" mise.toml; then
+          version="ruby"
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
     - name: 💎 Setup Ruby
+      id: setup-ruby
       uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
       with:
+        ruby-version: ${{ steps.resolve.outputs.version }}
+        working-directory: ${{ inputs.working-directory }}
         bundler-cache: true

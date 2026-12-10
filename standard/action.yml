@@ -10,6 +10,10 @@ inputs:
     description: "Restore and save the RuboCop result cache between runs"
     required: false
     default: "true"
+  working-directory:
+    description: "Directory to run in, relative to the repository root"
+    required: false
+    default: "."
 
 runs:
   using: "composite"
@@ -19,12 +23,13 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/rubocop
-        key: rubocop-${{ runner.os }}-${{ github.sha }}
+        key: rubocop-${{ runner.os }}-${{ inputs.working-directory }}-${{ github.sha }}
         restore-keys: |
-          rubocop-${{ runner.os }}-
+          rubocop-${{ runner.os }}-${{ inputs.working-directory }}-
 
     - name: "[Lint] Standard"
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         FILES: ${{ inputs.files }}
         RUBOCOP_CACHE_ROOT: ${{ runner.temp }}/rubocop

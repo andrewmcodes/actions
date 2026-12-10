@@ -33,6 +33,16 @@ on:
         type: string
         required: false
         default: ""
+      target-branch:
+        description: Branch Release Please reads the config from and releases. Empty uses the repository's default branch.
+        type: string
+        required: false
+        default: ""
+      dry-run:
+        description: Run Release Please without opening a release PR or creating a release, so nothing is published. For testing.
+        type: boolean
+        required: false
+        default: false
     outputs:
       release-created:
         description: '"true" when this run created a GitHub Release for the gem.'
@@ -74,6 +84,9 @@ jobs:
           token: ${{ github.token }}
           config-file: ${{ inputs.config-file }}
           manifest-file: ${{ inputs.manifest-file }}
+          target-branch: ${{ inputs.target-branch }}
+          skip-github-release: ${{ inputs.dry-run }}
+          skip-github-pull-request: ${{ inputs.dry-run }}
 
       - name: Resolve the gem's release
         id: resolve
@@ -157,7 +170,11 @@ jobs:
         run: |
           if [ -n "$REQUESTED" ]; then
             version="$REQUESTED"
-          elif [ -f .ruby-version ] || [ -f .tool-versions ] || [ -f mise.toml ]; then
+          elif [ -f .ruby-version ] || [ -f .tool-versions ]; then
+            version="default"
+          elif [ -f mise.toml ] && grep -Eq "^[[:space:]]*ruby[[:space:]]*=[[:space:]]*[\"']latest[\"']" mise.toml; then
+            version="ruby"
+          elif [ -f mise.toml ]; then
             version="default"
           else
             version="ruby"

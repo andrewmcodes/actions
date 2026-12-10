@@ -200,9 +200,11 @@ To lint only the Ruby files a pull request changes, feed `changed-files` into `s
 
 ## Composite actions
 
+Every action except `changed-files` and `release-please-simple` takes a `working-directory` input (default `.`), so it can run against an app or package in a subdirectory.
+
 | Action | What it does | Needs |
 | --- | --- | --- |
-| `setup-ruby` | Runs `ruby/setup-ruby` with `bundler-cache: true`. Set `checkout: "true"` to check out the repository first. | A `.ruby-version`, `.tool-versions` or `mise.toml` file |
+| `setup-ruby` | Runs `ruby/setup-ruby` with `bundler-cache: true`. A `mise.toml` value of `ruby = "latest"` installs the latest stable Ruby. Inputs: `checkout`, `ruby-version`. Output: `ruby-version`. | A `.ruby-version`, `.tool-versions` or `mise.toml` file |
 | `setup-node` | Sets up Node, restores `node_modules` from a cache keyed on OS, architecture, Node version and `yarn.lock`, and runs `yarn --frozen-lockfile` on a cache miss. Inputs: `checkout`, `node-version`, `node-version-file`, `registry-url`. See [Node version lookup](#node-version-lookup). | `yarn.lock` |
 | `brakeman` | `bin/brakeman -q -w2 --format github` | `bin/brakeman` |
 | `bundler-audit` | `bin/bundler-audit --update` | `bin/bundler-audit` |
@@ -212,7 +214,7 @@ To lint only the Ruby files a pull request changes, feed `changed-files` into `s
 | `zeitwerk-check` | `bin/rails zeitwerk:check`. Put `bootsnap-cache` before it to boot faster. | A Rails app |
 | `bootsnap-cache` | Restores the newest `tmp/cache/bootsnap` saved for the same OS, architecture, `Gemfile.lock` and Ruby version file (or any newer one if those changed), and saves an updated cache for each commit when the job ends. Bootsnap entries are keyed by file content, so a cache from an older commit still serves the files that haven't changed. Add it after `setup-ruby` in any job that boots Rails, such as tests or `zeitwerk-check`. Input: `path`. Output: `cache-hit`. | `bootsnap` in the Gemfile |
 | `changed-files` | Lists the files a pull request adds or modifies as the `files` (space-separated) and `count` outputs. Inputs: `include` and `exclude` (extended regular expressions), `token`. Returns nothing outside a `pull_request` event. Paths containing spaces are not supported. | `pull-requests: read` |
-| `release-please-simple` | Runs Release Please with a manifest config. Inputs: `config-file`, `manifest-file`, `token`. It does not publish; use the [Ruby gem release workflow](#ruby-gem-release-workflow) for gems. | A Release Please config and manifest |
+| `release-please-simple` | Runs Release Please with a manifest config. Inputs: `config-file`, `manifest-file`, `token`, `target-branch`, and `dry-run` to run without opening a release PR or creating a release. Output: `releases-created`. It does not publish; use the [Ruby gem release workflow](#ruby-gem-release-workflow) for gems. | A Release Please config and manifest |
 
 ### Node version lookup
 
@@ -222,7 +224,7 @@ To lint only the Ruby files a pull request changes, feed `changed-files` into `s
 2. The `node-version-file` input
 3. `node` or `nodejs` under `[tools]` (or a `[tools.node]` table) in `mise.toml` or `.mise.toml`
 4. `.node-version`, `.nvmrc`, or `.tool-versions` when it has a `nodejs` line
-5. Node 20
+5. The latest LTS release
 
 A mise value of `lts` becomes `lts/*`.
 
@@ -248,12 +250,14 @@ The publish job checks out `refs/tags/<tag>` (not the branch head), fails if tha
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `ruby-version` | `""` | Ruby for the publish job. Empty uses the gem's `.ruby-version`, `.tool-versions` or `mise.toml` when `working-directory` has one, and the latest stable Ruby otherwise. Any `ruby/setup-ruby` version works, such as `"3.3"` or `ruby`. |
+| `ruby-version` | `""` | Ruby for the publish job. Empty uses the gem's `.ruby-version`, `.tool-versions` or `mise.toml` when `working-directory` has one (a mise value of `latest` means the latest stable Ruby), and the latest stable Ruby otherwise. Any `ruby/setup-ruby` version works, such as `"3.3"` or `ruby`. |
 | `config-file` | `release-please-config.json` | Release Please config path, from the repository root. |
 | `manifest-file` | `.release-please-manifest.json` | Release Please manifest path, from the repository root. |
 | `working-directory` | `.` | The gem's directory. Must equal the gem's package key in the Release Please config, written the same way (`gems/my_gem`, not `./gems/my_gem` or `gems/my_gem/`). If Release Please releases a different package, the run fails when publishing is on and warns when it is off. |
 | `publish-rubygems` | `false` | Publish the released gem to RubyGems.org. Nothing is published unless this is `true`. |
 | `rubygems-owner` | `""` | RubyGems.org owner ID, passed to `release-gem`'s `owner` input. Only needed for the first push of a new gem through a pending Trusted Publisher. |
+| `target-branch` | `""` | Branch Release Please reads its config from and releases. Empty uses the repository's default branch. |
+| `dry-run` | `false` | Run Release Please without opening a release PR or creating a release, so nothing is published. Used by this repository's tests. |
 
 Outputs: `release-created`, `tag-name`, `version` and `sha` of the release created in the run.
 
@@ -419,6 +423,24 @@ Do not use "Re-run all jobs" for this: Release Please finds the release already 
 ## Contributing
 
 Contributions will be welcome once this becomes a little more stable.
+
+### Tests
+
+`.github/workflows/test.yml` runs on every pull request and push to `main`. It runs each action and the release workflow against fixtures in `test/fixtures/`, using mise for tool versions:
+
+- **Ruby actions.** A minimal Rails app on the latest Ruby runs `setup-ruby`, `bootsnap-cache`, `brakeman`, `bundler-audit`, `standard` and `zeitwerk-check`. Each check must pass on clean code, then fail once code it should reject is added.
+- **Node version lookup.** `setup-node` runs once per lookup case (inputs, `mise.toml` forms, `.nvmrc`, `.tool-versions`, no file) and checks the installed major version.
+- **JavaScript actions.** `eslint` and `prettier` run against Yarn, pnpm and npm projects, and must fail on a bad file.
+- **`changed-files`.** Checks the filter on pull requests and the empty output on pushes.
+- **Release workflows.** `release-please-simple` and the Ruby gem release workflow run in `dry-run` mode against a fixture gem, so nothing is released or published. The publish job only runs after a real release, so it isn't covered.
+- **`jactionlint`** checks every workflow and action.
+
+To run the linter locally:
+
+```sh
+mise install
+jactionlint
+```
 
 ## License
 

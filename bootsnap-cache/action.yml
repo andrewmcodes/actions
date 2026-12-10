@@ -3,9 +3,13 @@ description: Restore the Bootsnap cache now and save it when the job ends, so Ra
 
 inputs:
   path:
-    description: "Bootsnap cache directory"
+    description: "Bootsnap cache directory, relative to working-directory"
     required: false
     default: "tmp/cache/bootsnap"
+  working-directory:
+    description: "Directory to run in, relative to the repository root"
+    required: false
+    default: "."
 
 outputs:
   cache-hit:
@@ -19,8 +23,8 @@ runs:
       id: cache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ inputs.path }}
-        key: bootsnap-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Gemfile.lock', '.ruby-version', '.tool-versions', 'mise.toml', '.mise.toml') }}-${{ github.sha }}
+        path: ${{ inputs.working-directory }}/${{ inputs.path }}
+        key: bootsnap-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-${{ hashFiles(format('{0}/Gemfile.lock', inputs.working-directory), format('{0}/.ruby-version', inputs.working-directory), format('{0}/.tool-versions', inputs.working-directory), format('{0}/mise.toml', inputs.working-directory), format('{0}/.mise.toml', inputs.working-directory)) }}-${{ github.sha }}
         restore-keys: |
-          bootsnap-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Gemfile.lock', '.ruby-version', '.tool-versions', 'mise.toml', '.mise.toml') }}-
-          bootsnap-${{ runner.os }}-${{ runner.arch }}-
+          bootsnap-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-${{ hashFiles(format('{0}/Gemfile.lock', inputs.working-directory), format('{0}/.ruby-version', inputs.working-directory), format('{0}/.tool-versions', inputs.working-directory), format('{0}/mise.toml', inputs.working-directory), format('{0}/.mise.toml', inputs.working-directory)) }}-
+          bootsnap-${{ runner.os }}-${{ runner.arch }}-${{ inputs.working-directory }}-

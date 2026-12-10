@@ -14,9 +14,13 @@ inputs:
     required: false
     default: ""
   node-version-file:
-    description: "File to read the Node version from, such as .node-version, .nvmrc or .tool-versions. Overrides mise.toml."
+    description: "File to read the Node version from, relative to working-directory, such as .node-version, .nvmrc or .tool-versions. Overrides mise.toml."
     required: false
     default: ""
+  working-directory:
+    description: "Directory to run in, relative to the repository root"
+    required: false
+    default: "."
 
 runs:
   using: "composite"
@@ -28,7 +32,9 @@ runs:
     - name: ⬢ Resolve Node version
       id: resolve
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
         NODE_VERSION: ${{ inputs.node-version }}
         NODE_VERSION_FILE: ${{ inputs.node-version-file }}
       run: |
@@ -78,13 +84,16 @@ runs:
             done
           fi
           if [ -z "$version" ] && [ -z "$file" ]; then
-            version=20
+            version="lts/*"
           fi
         fi
         case "$version" in
           lts) version="lts/*" ;;
         esac
         echo "version=$version" >> "$GITHUB_OUTPUT"
+        if [ -n "$file" ]; then
+          file="$WORKING_DIRECTORY/$file"
+        fi
         echo "file=$file" >> "$GITHUB_OUTPUT"
 
     - name: ⬢ Setup Node
@@ -99,8 +108,8 @@ runs:
       id: cache-yarn
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: "**/node_modules"
-        key: yarn-build-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.setup-node.outputs.node-version }}-${{ hashFiles('**/yarn.lock') }}
+        path: ${{ inputs.working-directory }}/**/node_modules
+        key: yarn-build-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.setup-node.outputs.node-version }}-${{ hashFiles(format('{0}/**/yarn.lock', inputs.working-directory)) }}
         restore-keys: |
           yarn-build-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.setup-node.outputs.node-version }}-
 
@@ -108,3 +117,4 @@ runs:
       if: steps.cache-yarn.outputs.cache-hit != 'true'
       run: SKIP_SUBMODULE_DEPS=1 yarn --frozen-lockfile
       shell: bash
+      working-directory: ${{ inputs.working-directory }}

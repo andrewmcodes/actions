@@ -14,6 +14,10 @@ inputs:
     description: "Restore and save the Prettier cache between runs. Needs Prettier 3 or later."
     required: false
     default: "true"
+  working-directory:
+    description: "Directory to run in, relative to the repository root"
+    required: false
+    default: "."
 
 runs:
   using: "composite"
@@ -23,12 +27,13 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/prettier
-        key: prettier-${{ runner.os }}-${{ github.sha }}
+        key: prettier-${{ runner.os }}-${{ inputs.working-directory }}-${{ github.sha }}
         restore-keys: |
-          prettier-${{ runner.os }}-
+          prettier-${{ runner.os }}-${{ inputs.working-directory }}-
 
     - name: "[Lint] Prettier"
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         FILES: ${{ inputs.files }}
         PACKAGE_MANAGER: ${{ inputs.package-manager }}
