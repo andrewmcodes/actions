@@ -1,11 +1,13 @@
 # andrewmcodes/actions
 
-Shared GitHub Actions for Ruby gems and Rails apps. Replace a gem's copy-pasted release workflow with one pinned `uses:` line, and get release PRs, changelogs, tags, GitHub Releases and an optional RubyGems.org publish that needs no API key. Composite actions cover the routine CI steps: setting up Ruby and Node, then running Brakeman, bundler-audit and Standard.
+Shared GitHub Actions for Ruby gems and Rails apps. Replace a gem's copy-pasted release workflow with one pinned `uses:` line, and get release PRs, changelogs, tags, GitHub Releases and an optional RubyGems.org publish that needs no API key. Composite actions cover the routine CI steps: setting up Ruby and Node, then running Brakeman, bundler-audit, Standard, `zeitwerk:check`, ESLint and Prettier on the whole project or only the files a pull request changed.
 
 - **No RubyGems secret.** Gems publish through RubyGems.org Trusted Publishing (GitHub OIDC), so there is no long-lived API key to store or rotate.
 - **Publishes what was tagged.** The publish job checks out the release tag and stops if the tag isn't the commit Release Please released, or if the gemspec version doesn't match.
 - **Safe by default.** Publishing is off until a caller sets `publish-rubygems: true`, and it only runs in the workflow run that created the release.
 - **Zero inputs for a typical gem.** Release Please config paths, gem directory and Ruby version all have defaults. The Ruby version comes from the gem's `.ruby-version`, `.tool-versions` or `mise.toml`, or falls back to the latest stable Ruby.
+- **Fast repeat runs.** Standard, ESLint and Prettier keep their result caches between runs, so files that haven't changed are not linted again; `bootsnap-cache` carries Rails' Bootsnap cache from one run to the next.
+- **Reads `mise.toml`.** `setup-ruby` and `setup-node` take their versions from `mise.toml` when there is no other version file.
 - **Pinned and kept current.** Every third-party action is pinned to a commit SHA, and Dependabot updates the pins weekly.
 
 ```yml
@@ -25,7 +27,7 @@ jobs:
 
 - [Getting started: release a gem](#getting-started-release-a-gem)
 - [Getting started: Rails CI](#getting-started-rails-ci)
-- [Composite actions](#composite-actions)
+- [Composite actions](#composite-actions): inputs, caching, Node version lookup
 - [Ruby gem release workflow](#ruby-gem-release-workflow): inputs, permissions, examples, Trusted Publishing, recovery, limits
 
 ---
@@ -150,6 +152,7 @@ jobs:
       - uses: andrewmcodes/actions/setup-ruby@<full-commit-sha> # main
         with:
           checkout: "true"
+      - uses: andrewmcodes/actions/bootsnap-cache@<full-commit-sha> # main
       - run: bin/rails db:schema:load
       - run: bin/rake
 
@@ -165,20 +168,65 @@ jobs:
       - uses: andrewmcodes/actions/standard@<full-commit-sha> # main
 ```
 
-Add `andrewmcodes/actions/setup-node@<full-commit-sha>` after `setup-ruby` if the app builds JavaScript with Yarn.
+Add `andrewmcodes/actions/setup-node@<full-commit-sha>` after `setup-ruby` if the app builds JavaScript with Yarn, then `eslint` and `prettier` to lint it. Add `zeitwerk-check` to catch autoloading mistakes before deploy, and `bootsnap-cache` before any step that boots Rails.
+
+To lint only the Ruby files a pull request changes, feed `changed-files` into `standard`:
+
+```yml
+  lint-changed:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - id: ruby
+        uses: andrewmcodes/actions/changed-files@<full-commit-sha> # main
+        with:
+          include: '\.(rb|rake|gemspec)$|(^|/)(Gemfile|Rakefile)$'
+          exclude: '^db/schema\.rb$'
+      - if: steps.ruby.outputs.files != ''
+        uses: andrewmcodes/actions/setup-ruby@<full-commit-sha> # main
+        with:
+          checkout: "true"
+      - if: steps.ruby.outputs.files != ''
+        uses: andrewmcodes/actions/standard@<full-commit-sha> # main
+        with:
+          files: ${{ steps.ruby.outputs.files }}
+```
 
 ---
 
 ## Composite actions
 
+Every action except `changed-files` and `release-please-simple` takes a `working-directory` input (default `.`), so it can run against an app or package in a subdirectory.
+
 | Action | What it does | Needs |
 | --- | --- | --- |
-| `setup-ruby` | Runs `ruby/setup-ruby` with `bundler-cache: true`. Set `checkout: "true"` to check out the repository first. | A `.ruby-version`, `.tool-versions` or `mise.toml` file |
-| `setup-node` | Sets up Node 20, restores `node_modules` from cache, and runs `yarn --frozen-lockfile` on a cache miss. Inputs: `checkout`, `registry-url`. | `yarn.lock` |
+| `setup-ruby` | Runs `ruby/setup-ruby` with `bundler-cache: true`. A `mise.toml` value of `ruby = "latest"` installs the latest stable Ruby. Inputs: `checkout`, `ruby-version`. | A `.ruby-version`, `.tool-versions` or `mise.toml` file |
+| `setup-node` | Sets up Node, restores `node_modules` from a cache keyed on OS, architecture, Node version and `yarn.lock`, and runs `yarn --frozen-lockfile` on a cache miss. Inputs: `checkout`, `node-version`, `node-version-file`, `registry-url`. See [Node version lookup](#node-version-lookup). | `yarn.lock` |
 | `brakeman` | `bin/brakeman -q -w2 --format github` | `bin/brakeman` |
 | `bundler-audit` | `bin/bundler-audit --update` | `bin/bundler-audit` |
-| `standard` | `bin/standardrb --format github --parallel` | `bin/standardrb` |
-| `release-please-simple` | Runs Release Please with a manifest config. Inputs: `config-file`, `manifest-file`, `token`. It does not publish; use the [Ruby gem release workflow](#ruby-gem-release-workflow) for gems. | A Release Please config and manifest |
+| `standard` | `bin/standardrb --format github --parallel`, keeping the RuboCop result cache between runs. Inputs: `files` to lint only those paths, `cache: "false"` to skip the cache. | `bin/standardrb` |
+| `eslint` | Runs `eslint .` through pnpm, Yarn or npm, picked from `pnpm-lock.yaml` or `yarn.lock` (npm otherwise), keeping the ESLint cache between runs. Inputs: `files`, `package-manager`, `cache`. Run it after installing dependencies. | ESLint 7.21 or later in `package.json` |
+| `prettier` | Runs `prettier --check --ignore-unknown .` the same way, keeping the Prettier cache between runs. Inputs: `files`, `package-manager`, `cache`. Run it after installing dependencies. | Prettier 3 or later in `package.json` |
+| `zeitwerk-check` | `bin/rails zeitwerk:check`. Put `bootsnap-cache` before it to boot faster. | A Rails app |
+| `bootsnap-cache` | Restores the newest `tmp/cache/bootsnap` saved for the same OS, architecture, `Gemfile.lock` and Ruby version file (or any newer one if those changed), and saves an updated cache for each commit when the job ends. Bootsnap entries are keyed by file content, so a cache from an older commit still serves the files that haven't changed. Add it after `setup-ruby` in any job that boots Rails, such as tests or `zeitwerk-check`. Input: `path`. Output: `cache-hit`. | `bootsnap` in the Gemfile |
+| `changed-files` | Lists the files a pull request adds or modifies as the `files` (space-separated) and `count` outputs. Inputs: `include` and `exclude` (extended regular expressions), `token`. Returns nothing outside a `pull_request` event. Paths containing spaces are not supported. | `pull-requests: read` |
+| `release-please-simple` | Runs Release Please with a manifest config. Inputs: `config-file`, `manifest-file`, `token`, `target-branch`, and `dry-run` to run without opening a release PR or creating a release. Output: `releases-created`. It does not publish; use the [Ruby gem release workflow](#ruby-gem-release-workflow) for gems. | A Release Please config and manifest |
+
+### Node version lookup
+
+`setup-node` uses the first of these it finds:
+
+1. The `node-version` input
+2. The `node-version-file` input
+3. `node` or `nodejs` under `[tools]` (or a `[tools.node]` table) in `mise.toml` or `.mise.toml`
+4. `.node-version`, `.nvmrc`, or `.tool-versions` when it has a `nodejs` line
+5. The latest LTS release
+
+A mise value of `lts` becomes `lts/*`.
 
 ---
 
@@ -202,12 +250,14 @@ The publish job checks out `refs/tags/<tag>` (not the branch head), fails if tha
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `ruby-version` | `""` | Ruby for the publish job. Empty uses the gem's `.ruby-version`, `.tool-versions` or `mise.toml` when `working-directory` has one, and the latest stable Ruby otherwise. Any `ruby/setup-ruby` version works, such as `"3.3"` or `ruby`. |
+| `ruby-version` | `""` | Ruby for the publish job. Empty uses the gem's `.ruby-version`, `.tool-versions` or `mise.toml` when `working-directory` has one (a mise value of `latest` means the latest stable Ruby), and the latest stable Ruby otherwise. Any `ruby/setup-ruby` version works, such as `"3.3"` or `ruby`. |
 | `config-file` | `release-please-config.json` | Release Please config path, from the repository root. |
 | `manifest-file` | `.release-please-manifest.json` | Release Please manifest path, from the repository root. |
 | `working-directory` | `.` | The gem's directory. Must equal the gem's package key in the Release Please config, written the same way (`gems/my_gem`, not `./gems/my_gem` or `gems/my_gem/`). If Release Please releases a different package, the run fails when publishing is on and warns when it is off. |
 | `publish-rubygems` | `false` | Publish the released gem to RubyGems.org. Nothing is published unless this is `true`. |
 | `rubygems-owner` | `""` | RubyGems.org owner ID, passed to `release-gem`'s `owner` input. Only needed for the first push of a new gem through a pending Trusted Publisher. |
+| `target-branch` | `""` | Branch Release Please reads its config from and releases. Empty uses the repository's default branch. |
+| `dry-run` | `false` | Run Release Please without opening a release PR or creating a release, so nothing is published. Used by this repository's tests. |
 
 Outputs: `release-created`, `tag-name`, `version` and `sha` of the release created in the run.
 
@@ -373,6 +423,24 @@ Do not use "Re-run all jobs" for this: Release Please finds the release already 
 ## Contributing
 
 Contributions will be welcome once this becomes a little more stable.
+
+### Tests
+
+`.github/workflows/test.yml` runs on every pull request and push to `main`. It runs each action and the release workflow against fixtures in `test/fixtures/`, using mise for tool versions:
+
+- **Ruby actions.** A minimal Rails app on the latest Ruby runs `setup-ruby`, `bootsnap-cache`, `brakeman`, `bundler-audit`, `standard` and `zeitwerk-check`. Each check must pass on clean code, then fail once code it should reject is added.
+- **Node version lookup.** `setup-node` runs once per lookup case (inputs, `mise.toml` forms, `.nvmrc`, `.tool-versions`, no file) and checks the installed major version.
+- **JavaScript actions.** `eslint` and `prettier` run against Yarn, pnpm and npm projects, and must fail on a bad file.
+- **`changed-files`.** Checks the filter on pull requests and the empty output on pushes.
+- **Release workflows.** `release-please-simple` and the Ruby gem release workflow run in `dry-run` mode against a fixture gem, so nothing is released or published. The publish job only runs after a real release, so it isn't covered.
+- **`jactionlint`** checks every workflow and action.
+
+To run the linter locally:
+
+```sh
+mise install
+jactionlint
+```
 
 ## License
 

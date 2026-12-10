@@ -1,0 +1,348 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RAILS_APP: test/fixtures/rails
+
+jobs:
+  jactionlint:
+    name: jactionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - run: jactionlint
+
+  ruby:
+    name: Ruby actions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: setup-ruby
+        uses: ./setup-ruby
+        with:
+          working-directory: ${{ env.RAILS_APP }}
+
+      - name: Check setup-ruby installed Ruby and the bundle
+        working-directory: ${{ env.RAILS_APP }}
+        run: |
+          ruby -v
+          bundle check
+
+      - name: bootsnap-cache
+        uses: ./bootsnap-cache
+        with:
+          working-directory: ${{ env.RAILS_APP }}
+
+      - name: brakeman
+        uses: ./brakeman
+        with:
+          working-directory: ${{ env.RAILS_APP }}
+
+      - name: bundler-audit
+        uses: ./bundler-audit
+        with:
+          working-directory: ${{ env.RAILS_APP }}
+
+      - name: standard
+        uses: ./standard
+        with:
+          working-directory: ${{ env.RAILS_APP }}
+
+      - name: zeitwerk-check
+        uses: ./zeitwerk-check
+        with:
+          working-directory: ${{ env.RAILS_APP }}
+
+      - name: Check the Bootsnap and RuboCop caches were written
+        run: |
+          test -n "$(ls -A "$RAILS_APP/tmp/cache/bootsnap")"
+          test -n "$(ls -A "$RUNNER_TEMP/rubocop")"
+
+      - name: Add code each Ruby check must reject
+        working-directory: ${{ env.RAILS_APP }}
+        run: |
+          printf "puts 'single quotes'\n" > lint_failure.rb
+          printf 'class UnsafeController < ApplicationController\n  def show\n    eval(params[:code])\n  end\nend\n' > app/controllers/unsafe_controller.rb
+          printf 'class NotTheFileName\nend\n' > app/models/misnamed.rb
+
+      - name: standard rejects a style violation
+        id: standard-failure
+        continue-on-error: true
+        uses: ./standard
+        with:
+          working-directory: ${{ env.RAILS_APP }}
+          files: lint_failure.rb
+          cache: "false"
+
+      - name: brakeman rejects eval of params
+        id: brakeman-failure
+        continue-on-error: true
+        uses: ./brakeman
+        with:
+          working-directory: ${{ env.RAILS_APP }}
+
+      - name: zeitwerk-check rejects a misnamed constant
+        id: zeitwerk-failure
+        continue-on-error: true
+        uses: ./zeitwerk-check
+        with:
+          working-directory: ${{ env.RAILS_APP }}
+
+      - name: Check each Ruby check failed
+        env:
+          STANDARD: ${{ steps.standard-failure.outcome }}
+          BRAKEMAN: ${{ steps.brakeman-failure.outcome }}
+          ZEITWERK: ${{ steps.zeitwerk-failure.outcome }}
+        run: |
+          echo "standard=$STANDARD brakeman=$BRAKEMAN zeitwerk=$ZEITWERK"
+          test "$STANDARD" = failure
+          test "$BRAKEMAN" = failure
+          test "$ZEITWERK" = failure
+
+  node-version:
+    name: setup-node version (${{ matrix.case }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { case: input, node-version: "24", expected: "24" }
+          - { case: version-file-input, node-version-file: .nvmrc, expected: "24" }
+          - { case: mise-string, expected: "22" }
+          - { case: mise-table, expected: "24" }
+          - { case: mise-latest, expected: latest }
+          - { case: mise-lts, expected: lts }
+          - { case: nvmrc, expected: "22" }
+          - { case: tool-versions, expected: "24" }
+          - { case: tool-versions-ruby-only, expected: lts }
+          - { case: none, expected: lts }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: setup-node
+        uses: ./setup-node
+        with:
+          working-directory: test/fixtures/node-version/${{ matrix.case }}
+          node-version: ${{ matrix.node-version }}
+          node-version-file: ${{ matrix.node-version-file }}
+
+      - name: Check the installed Node major version
+        env:
+          EXPECTED: ${{ matrix.expected }}
+        run: |
+          case "$EXPECTED" in
+            latest) expected=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r 'map(select(.version | contains("-") | not))[0].version') ;;
+            lts) expected=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r 'map(select(.lts != false))[0].version') ;;
+            *) expected="v$EXPECTED" ;;
+          esac
+          expected_major="${expected%%.*}"
+          actual=$(node -v)
+          echo "expected $expected_major, got $actual"
+          test "${actual%%.*}" = "$expected_major"
+
+  js-lint:
+    name: JavaScript actions (${{ matrix.package-manager }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        package-manager: [yarn, pnpm, npm]
+    env:
+      APP: test/fixtures/node-${{ matrix.package-manager }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: setup-node
+        if: matrix.package-manager == 'yarn'
+        uses: ./setup-node
+        with:
+          working-directory: ${{ env.APP }}
+
+      - name: Install Node and pnpm with mise
+        if: matrix.package-manager != 'yarn'
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          working_directory: ${{ env.APP }}
+
+      - name: Install dependencies
+        if: matrix.package-manager != 'yarn'
+        working-directory: ${{ env.APP }}
+        env:
+          PACKAGE_MANAGER: ${{ matrix.package-manager }}
+        run: |
+          if [ "$PACKAGE_MANAGER" = pnpm ]; then
+            pnpm install --frozen-lockfile
+          else
+            npm ci
+          fi
+
+      - name: Check dependencies are installed
+        run: test -x "$APP/node_modules/.bin/eslint"
+
+      - name: eslint
+        uses: ./eslint
+        with:
+          working-directory: ${{ env.APP }}
+
+      - name: prettier
+        uses: ./prettier
+        with:
+          working-directory: ${{ env.APP }}
+
+      - name: Check the ESLint and Prettier caches were written
+        run: |
+          test -s "$RUNNER_TEMP/eslint/.eslintcache"
+          test -s "$RUNNER_TEMP/prettier/.prettiercache"
+
+      - name: Add code ESLint and Prettier must reject
+        run: printf 'const  unused=1\n' > "$APP/src/failure.js"
+
+      - name: eslint rejects an unused variable
+        id: eslint-failure
+        continue-on-error: true
+        uses: ./eslint
+        with:
+          working-directory: ${{ env.APP }}
+          files: src/failure.js
+          package-manager: ${{ matrix.package-manager }}
+          cache: "false"
+
+      - name: prettier rejects unformatted code
+        id: prettier-failure
+        continue-on-error: true
+        uses: ./prettier
+        with:
+          working-directory: ${{ env.APP }}
+          files: src/failure.js
+          package-manager: ${{ matrix.package-manager }}
+          cache: "false"
+
+      - name: Check both checks failed
+        env:
+          ESLINT: ${{ steps.eslint-failure.outcome }}
+          PRETTIER: ${{ steps.prettier-failure.outcome }}
+        run: |
+          echo "eslint=$ESLINT prettier=$PRETTIER"
+          test "$ESLINT" = failure
+          test "$PRETTIER" = failure
+
+  changed-files:
+    name: changed-files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: changed-files
+        id: changed
+        uses: ./changed-files
+        with:
+          include: '\.ya?ml$'
+          exclude: '^test/'
+
+      - name: Check the output
+        env:
+          FILES: ${{ steps.changed.outputs.files }}
+          COUNT: ${{ steps.changed.outputs.count }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          echo "count=$COUNT files=$FILES"
+          read -ra files <<< "$FILES"
+          test "${#files[@]}" = "$COUNT"
+          if [ "$EVENT" != pull_request ]; then
+            test "$COUNT" = 0
+            exit 0
+          fi
+          for file in "${files[@]}"; do
+            [[ "$file" =~ \.ya?ml$ ]]
+            [[ ! "$file" =~ ^test/ ]]
+          done
+
+  release-please-simple:
+    name: release-please-simple (dry run)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: release-please-simple
+        id: release
+        uses: ./release-please-simple
+        with:
+          config-file: test/fixtures/release-please/config.json
+          manifest-file: test/fixtures/release-please/manifest.json
+          target-branch: ${{ github.head_ref || github.ref_name }}
+          dry-run: "true"
+
+      - name: Check nothing was released
+        env:
+          RELEASES_CREATED: ${{ steps.release.outputs.releases-created }}
+        run: test "$RELEASES_CREATED" != true
+
+  ruby-gem-release:
+    name: ruby-gem-release (dry run)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    uses: ./.github/workflows/ruby-gem-release.yml
+    with:
+      config-file: test/fixtures/release-please/config.json
+      manifest-file: test/fixtures/release-please/manifest.json
+      working-directory: test/fixtures/gem
+      target-branch: ${{ github.head_ref || github.ref_name }}
+      dry-run: true
+
+  ruby-gem-release-check:
+    name: ruby-gem-release outputs
+    needs: ruby-gem-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check nothing was released
+        env:
+          RELEASE_CREATED: ${{ needs.ruby-gem-release.outputs.release-created }}
+        run: test "$RELEASE_CREATED" = false

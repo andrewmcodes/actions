@@ -1,10 +1,16 @@
 name: Bundler Audit
-
 description: Security audit dependencies
+
+inputs:
+  working-directory:
+    description: "Directory to run in, relative to the repository root"
+    required: false
+    default: "."
 
 runs:
   using: "composite"
   steps:
     - name: Bundler Audit
-      run: bin/bundler-audit --update
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: bin/bundler-audit --update

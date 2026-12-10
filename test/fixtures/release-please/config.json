@@ -1,0 +1,10 @@
+{
+  "packages": {
+    "test/fixtures/gem": {
+      "release-type": "ruby",
+      "package-name": "fixture_gem",
+      "version-file": "lib/fixture_gem/version.rb",
+      "include-v-in-tag": true
+    }
+  }
+}

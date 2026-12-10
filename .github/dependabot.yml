@@ -5,13 +5,40 @@ updates:
       - /
       - /hello-world-composite-action
       - /release-please-simple
+      - /bootsnap-cache
+      - /eslint
+      - /prettier
       - /setup-node
       - /setup-ruby
+      - /standard
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
     groups:
       github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: bundler
+    directory: /test/fixtures/rails
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      rails-fixture:
+        patterns:
+          - "*"
+  - package-ecosystem: npm
+    directories:
+      - /test/fixtures/node-yarn
+      - /test/fixtures/node-pnpm
+      - /test/fixtures/node-npm
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      node-fixtures:
         patterns:
           - "*"
