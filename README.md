@@ -221,7 +221,7 @@ To lint only the Ruby files a pull request changes, feed `changed-files` into `s
 1. The `node-version` input
 2. The `node-version-file` input
 3. `node` or `nodejs` under `[tools]` (or a `[tools.node]` table) in `mise.toml` or `.mise.toml`
-4. `.node-version`, `.nvmrc` or `.tool-versions`
+4. `.node-version`, `.nvmrc`, or `.tool-versions` when it has a `nodejs` line
 5. Node 20
 
 A mise value of `lts` becomes `lts/*`.
