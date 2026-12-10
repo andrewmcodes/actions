@@ -105,7 +105,7 @@ Release Please creates releases and tags with the built-in `GITHUB_TOKEN`, and G
 | Push that merges the release PR | Bumps the manifest and version file, writes the changelog, creates the tag and GitHub Release | Runs only if `publish-rubygems` is `true` |
 | Push with nothing to release | Nothing to do | Skipped |
 
-The publish job checks out `refs/tags/<tag>` (not the branch head), fails if that tag does not point at the commit Release Please released, fails if the gemspec version differs from the released version, installs gems without a cache, and runs `bundle exec rake release`. If the tag is not the commit that triggered the run, it adds a notice. Its token has `contents: read` and `id-token: write` only, so it cannot push a branch or a second tag.
+The publish job checks out `refs/tags/<tag>` (not the branch head), fails if that tag does not point at the commit Release Please released, fails if the gemspec version differs from the released version, installs gems without a cache (in deployment mode when `Gemfile.lock` is committed, as `ruby/setup-ruby`'s `bundler-cache` does), and runs `bundle exec rake release`. If the tag is not the commit that triggered the run, it adds a notice. Its token has `contents: read` and `id-token: write` only, so it cannot push a branch or a second tag.
 
 ### Inputs
 
@@ -114,7 +114,7 @@ The publish job checks out `refs/tags/<tag>` (not the branch head), fails if tha
 | `ruby-version` | `ruby` | Passed to `ruby/setup-ruby`. `ruby` is the latest stable release; `.ruby-version` or `.tool-versions` read the gem's file. |
 | `config-file` | `release-please-config.json` | Release Please config path, from the repository root. |
 | `manifest-file` | `.release-please-manifest.json` | Release Please manifest path, from the repository root. |
-| `working-directory` | `.` | The gem's directory. Must equal the gem's package key in the Release Please config. |
+| `working-directory` | `.` | The gem's directory. Must equal the gem's package key in the Release Please config, written the same way (`gems/my_gem`, not `./gems/my_gem` or `gems/my_gem/`). If Release Please releases a different package, the run fails when publishing is on and warns when it is off. |
 | `publish-rubygems` | `false` | Publish the released gem to RubyGems.org. Nothing is published unless this is `true`. |
 | `rubygems-owner` | `""` | RubyGems.org owner ID, passed to `release-gem`'s `owner` input. Only needed for the first push of a new gem through a pending Trusted Publisher. |
 
@@ -143,7 +143,7 @@ GitHub checks a reusable workflow's permissions before it evaluates any `if:`, s
 
 ### Example: release-please-demo
 
-This replaces the inline job in [release-please-demo's `release.yml`](https://github.com/andrewmcodes/release-please-demo/blob/main/.github/workflows/release.yml). The name, `push` to `main` trigger, `GITHUB_TOKEN`, Release Please config and manifest, and `ruby-version: ruby` stay the same. Replace `<full-commit-sha>` with a 40-character commit SHA of this repository.
+This replaces the inline job in [release-please-demo's `release.yml`](https://github.com/andrewmcodes/release-please-demo/blob/main/.github/workflows/release.yml). The name, `push` to `main` trigger, `GITHUB_TOKEN`, Release Please config and manifest, and `ruby-version: ruby` stay the same. The `concurrency` block is new. Replace `<full-commit-sha>` with a 40-character commit SHA of this repository.
 
 ```yml
 name: release
@@ -171,7 +171,7 @@ jobs:
       publish-rubygems: true
 ```
 
-`concurrency` with `cancel-in-progress: false` keeps two pushes from running Release Please at the same time and never cancels a run that is publishing. The check names change from `release-please` to `release / Release Please` and `release / Publish to RubyGems.org`; update branch protection if it requires the old name.
+`concurrency` with `cancel-in-progress: false` keeps two pushes from running Release Please at the same time and does not cancel a run in progress. GitHub still replaces a queued run with a newer one; that is harmless, because the newer run releases whatever the older one would have. The check names change from `release-please` to `release / Release Please` and `release / Publish to RubyGems.org`; update branch protection if it requires the old name.
 
 ### Example: a gem in a subdirectory with its own config
 
@@ -238,7 +238,7 @@ Publishing is off because `publish-rubygems` is not set. Add `publish-rubygems: 
 - Have exactly one `*.gemspec` in `working-directory`, whose version equals the version Release Please releases.
 - Load Bundler's gem tasks (`require "bundler/gem_tasks"`) and have `rake` in its bundle.
 - Use a tag that equals Bundler's release tag, `v<version>` by default: set `"include-v-in-tag": true` and `"include-component-in-tag": false`. For component tags such as `other_gem-v1.4.0`, set `Bundler::GemHelper.tag_prefix = "other_gem-"` in the Rakefile.
-- Leave the working tree clean after `bundle install`. If `bundle install` rewrites a committed `Gemfile.lock`, `rake release` stops before pushing.
+- Keep a committed `Gemfile.lock` current, including the gem's own version in its `PATH` section. Release Please does not update it, and deployment mode stops on a stale lockfile before anything is built. Gems that do not commit `Gemfile.lock` are unaffected.
 
 When Bundler's tag already exists, `rake release` does not create or push a tag; it builds the gem and pushes it to RubyGems.org. If the tag does not match, Bundler tries to create and push its own tag. The publish job's read-only token makes that push fail, and the task stops before the gem is pushed.
 
@@ -262,10 +262,10 @@ Moving an existing gem from a gem-local workflow (for example `release.yml` in t
 If the GitHub Release was created but the publish job failed:
 
 1. Check RubyGems.org for the version. If it is there, the gem was pushed and only a later step failed; do nothing else.
-2. Fix the cause outside the repository, such as the Trusted Publisher binding or a RubyGems.org outage.
+2. Find the cause. A re-run uses the same workflow files and the same tagged commit, so it only helps when the cause is outside the gem's repository, such as the Trusted Publisher binding or a RubyGems.org outage. If the cause is in the repository (gemspec, Rakefile, `Gemfile.lock`, Release Please config), merge a fix and release a new patch version instead.
 3. In the failed run, choose "Re-run failed jobs". The publish job runs again with the same tag and commit from the first run's Release Please job. No new GitHub Release or tag is created. GitHub allows re-runs for 30 days.
 
-Do not use "Re-run all jobs" for this: Release Please finds the release already exists, reports no release, and skips publishing. Do not delete or move the tag, and do not create a second release for the same version. If the fix needs a code change, release a new patch version instead. RubyGems.org refuses a second push of an existing version, so a retry cannot publish twice.
+Do not use "Re-run all jobs" for this: Release Please finds the release already exists, reports no release, and skips publishing. The same applies when the Release Please job itself failed after it created the release (for example, on a `working-directory` mismatch): re-running it will not publish, so fix the cause and release a new patch version. Do not delete or move the tag, and do not create a second release for the same version. RubyGems.org refuses a second push of an existing version, so a retry cannot publish twice.
 
 ### Not supported in v1
 
@@ -273,6 +273,8 @@ Do not use "Re-run all jobs" for this: Release Please finds the release already 
 - Release Please tokens other than `GITHUB_TOKEN`, such as a PAT or GitHub App token.
 - GitHub environments, or approval gates, on the publish job.
 - Gem hosts other than RubyGems.org.
+- Draft releases (`"draft": true`). Release Please may not create the tag for a draft, so the publish checkout fails.
+- Publishing a release that an earlier run created. There is no manual "publish this tag" path; use "Re-run failed jobs" or a new patch release.
 
 ## Contributing
 

@@ -78,36 +78,46 @@ jobs:
       - name: Resolve the gem's release
         id: resolve
         env:
-          RELEASE_OUTPUTS: ${{ toJSON(steps.release.outputs) }}
           PACKAGE_PATH: ${{ inputs.working-directory }}
+          PUBLISH: ${{ inputs.publish-rubygems }}
+          RELEASES_CREATED: ${{ steps.release.outputs.releases_created }}
+          PATHS_RELEASED: ${{ steps.release.outputs.paths_released }}
+          CREATED: ${{ inputs.working-directory == '.' && steps.release.outputs.release_created || steps.release.outputs[format('{0}--release_created', inputs.working-directory)] }} # jactionlint ignore=obfuscation
+          TAG: ${{ inputs.working-directory == '.' && steps.release.outputs.tag_name || steps.release.outputs[format('{0}--tag_name', inputs.working-directory)] }} # jactionlint ignore=obfuscation
+          VERSION: ${{ inputs.working-directory == '.' && steps.release.outputs.version || steps.release.outputs[format('{0}--version', inputs.working-directory)] }} # jactionlint ignore=obfuscation
+          SHA: ${{ inputs.working-directory == '.' && steps.release.outputs.sha || steps.release.outputs[format('{0}--sha', inputs.working-directory)] }} # jactionlint ignore=obfuscation
         run: |
-          prefix=""
-          if [ "$PACKAGE_PATH" != "." ]; then
-            prefix="${PACKAGE_PATH}--"
-          fi
-          value() {
-            jq -r --arg key "${prefix}$1" '.[$key] // ""' <<<"$RELEASE_OUTPUTS"
-          }
-          created="$(value release_created)"
-          if [ "$created" = "true" ]; then
-            tag="$(value tag_name)"
-            version="$(value version)"
-            sha="$(value sha)"
-            if [ -z "$tag" ] || [ -z "$version" ] || [ -z "$sha" ]; then
+          case "$PACKAGE_PATH" in
+            "" | /* | ./* | */ | *..*)
+              echo "::error::working-directory '$PACKAGE_PATH' must be '.' or a relative path such as 'gems/my_gem', written exactly like the package key in the Release Please config."
+              exit 1
+              ;;
+          esac
+          if [ "$CREATED" = "true" ]; then
+            if [ -z "$TAG" ] || [ -z "$VERSION" ] || [ -z "$SHA" ]; then
               echo "::error::Release Please created a release for '$PACKAGE_PATH' without a tag, version or sha."
               exit 1
             fi
             {
               echo "release-created=true"
-              echo "tag-name=$tag"
-              echo "version=$version"
-              echo "sha=$sha"
+              echo "tag-name=$TAG"
+              echo "version=$VERSION"
+              echo "sha=$SHA"
             } >>"$GITHUB_OUTPUT"
-            echo "Release Please created $tag ($version) at $sha for '$PACKAGE_PATH'."
-          else
-            echo "release-created=false" >>"$GITHUB_OUTPUT"
-            echo "No release created for '$PACKAGE_PATH' in this run."
+            echo "Release Please created $TAG ($VERSION) at $SHA for '$PACKAGE_PATH'."
+            exit 0
           fi
+          echo "release-created=false" >>"$GITHUB_OUTPUT"
+          if [ "$RELEASES_CREATED" = "true" ]; then
+            message="Release Please released $PATHS_RELEASED, not '$PACKAGE_PATH'. Check working-directory against the package keys in the Release Please config."
+            if [ "$PUBLISH" = "true" ]; then
+              echo "::error::$message Nothing was published."
+              exit 1
+            fi
+            echo "::warning::$message"
+            exit 0
+          fi
+          echo "No release created for '$PACKAGE_PATH' in this run."
 
   publish:
     name: Publish to RubyGems.org
@@ -147,7 +157,11 @@ jobs:
 
       - name: Install gems
         working-directory: ${{ inputs.working-directory }}
-        run: bundle install --jobs 4
+        run: |
+          if [ -f Gemfile.lock ]; then
+            bundle config set --local deployment true
+          fi
+          bundle install --jobs 4
 
       - name: Verify the gemspec version matches the release
         working-directory: ${{ inputs.working-directory }}
