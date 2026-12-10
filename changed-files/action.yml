@@ -48,6 +48,6 @@ runs:
           files=$(printf '%s\n' "$files" | grep -v -E -- "$EXCLUDE" || true)
         fi
         count=$(printf '%s\n' "$files" | grep -c . || true)
-        echo "files=$(printf '%s\n' "$files" | xargs)" >> "$GITHUB_OUTPUT"
+        echo "files=$(printf '%s\n' "$files" | paste -sd ' ' -)" >> "$GITHUB_OUTPUT"
         echo "count=$count" >> "$GITHUB_OUTPUT"
         echo "Found $count matching changed files."

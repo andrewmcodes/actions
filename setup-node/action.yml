@@ -69,10 +69,12 @@ runs:
           done
           if [ -z "$version" ]; then
             for candidate in .node-version .nvmrc .tool-versions; do
-              if [ -f "$candidate" ]; then
-                file="$candidate"
-                break
+              [ -f "$candidate" ] || continue
+              if [ "$candidate" = ".tool-versions" ] && ! grep -Eq '^[[:space:]]*(node|nodejs)[[:space:]]' "$candidate"; then
+                continue
               fi
+              file="$candidate"
+              break
             done
           fi
           if [ -z "$version" ] && [ -z "$file" ]; then
@@ -98,7 +100,7 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: "**/node_modules"
-        key: yarn-build-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.setup-node.outputs.node-version }}-${{ hashFiles('yarn.lock') }}
+        key: yarn-build-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.setup-node.outputs.node-version }}-${{ hashFiles('**/yarn.lock') }}
         restore-keys: |
           yarn-build-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.setup-node.outputs.node-version }}-
 
