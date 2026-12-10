@@ -1,0 +1,41 @@
+name: Prettier
+description: Check formatting with Prettier
+
+inputs:
+  files:
+    description: "Space-separated list of paths to check. Checks the whole project when empty."
+    required: false
+    default: ""
+  package-manager:
+    description: "pnpm, yarn or npm. Detected from the lockfile when empty."
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: "[Lint] Prettier"
+      shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+        PACKAGE_MANAGER: ${{ inputs.package-manager }}
+      run: |
+        set -euo pipefail
+        manager="$PACKAGE_MANAGER"
+        if [ -z "$manager" ]; then
+          if [ -f pnpm-lock.yaml ]; then
+            manager=pnpm
+          elif [ -f yarn.lock ]; then
+            manager=yarn
+          else
+            manager=npm
+          fi
+        fi
+        case "$manager" in
+          pnpm) runner=(pnpm exec prettier) ;;
+          yarn) runner=(yarn run prettier) ;;
+          npm) runner=(npx --no-install prettier) ;;
+          *) echo "Unsupported package-manager: $manager" >&2; exit 1 ;;
+        esac
+        read -ra paths <<< "${FILES:-.}"
+        "${runner[@]}" --check --ignore-unknown "${paths[@]}"

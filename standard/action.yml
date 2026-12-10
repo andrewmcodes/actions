@@ -1,9 +1,23 @@
 name: Standard
 description: Lint the codebase with standardrb
 
+inputs:
+  files:
+    description: "Space-separated list of paths to lint. Lints the whole project when empty."
+    required: false
+    default: ""
+
 runs:
   using: "composite"
   steps:
     - name: "[Lint] Standard"
-      run: bin/standardrb --format github --parallel
       shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+      run: |
+        if [ -n "$FILES" ]; then
+          read -ra paths <<< "$FILES"
+          bin/standardrb --format github --parallel --force-exclusion "${paths[@]}"
+        else
+          bin/standardrb --format github --parallel
+        fi

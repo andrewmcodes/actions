@@ -9,6 +9,14 @@ inputs:
   registry-url:
     description: "URL of the registry to use"
     required: false
+  node-version:
+    description: "Node version to install. Overrides every version file."
+    required: false
+    default: ""
+  node-version-file:
+    description: "File to read the Node version from, such as .node-version, .nvmrc or .tool-versions. Overrides mise.toml."
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -17,10 +25,72 @@ runs:
       if: ${{ inputs.checkout == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+    - name: ⬢ Resolve Node version
+      id: resolve
+      shell: bash
+      env:
+        NODE_VERSION: ${{ inputs.node-version }}
+        NODE_VERSION_FILE: ${{ inputs.node-version-file }}
+      run: |
+        set -euo pipefail
+        version=""
+        file=""
+        if [ -n "$NODE_VERSION" ]; then
+          version="$NODE_VERSION"
+        elif [ -n "$NODE_VERSION_FILE" ]; then
+          file="$NODE_VERSION_FILE"
+        else
+          for candidate in mise.toml .mise.toml; do
+            [ -f "$candidate" ] || continue
+            version=$(awk '
+              /^[[:space:]]*\[/ {
+                in_tools = ($0 ~ /^[[:space:]]*\[tools\][[:space:]]*(#.*)?$/)
+                in_node = ($0 ~ /^[[:space:]]*\[tools\."?(node|nodejs)"?\][[:space:]]*(#.*)?$/)
+                next
+              }
+              in_node && /^[[:space:]]*version[[:space:]]*=[[:space:]]*"/ {
+                line = $0
+                if (match(line, /"[^"]*"/)) { print substr(line, RSTART + 1, RLENGTH - 2); exit }
+              }
+              in_tools && /^[[:space:]]*"?(node|nodejs)"?[[:space:]]*=/ {
+                line = $0
+                sub(/^[^=]*=[[:space:]]*/, "", line)
+                if (match(line, /version[[:space:]]*=[[:space:]]*"[^"]*"/)) {
+                  line = substr(line, RSTART, RLENGTH)
+                  sub(/^[^"]*/, "", line)
+                }
+                if (match(line, /"[^"]*"/)) { print substr(line, RSTART + 1, RLENGTH - 2); exit }
+              }
+            ' "$candidate")
+            if [ -n "$version" ]; then
+              echo "Read Node $version from $candidate."
+              break
+            fi
+          done
+          if [ -z "$version" ]; then
+            for candidate in .node-version .nvmrc .tool-versions; do
+              if [ -f "$candidate" ]; then
+                file="$candidate"
+                break
+              fi
+            done
+          fi
+          if [ -z "$version" ] && [ -z "$file" ]; then
+            version=20
+          fi
+        fi
+        case "$version" in
+          lts) version="lts/*" ;;
+        esac
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "file=$file" >> "$GITHUB_OUTPUT"
+
     - name: ⬢ Setup Node
+      id: setup-node
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
-        node-version: "20"
+        node-version: ${{ steps.resolve.outputs.version }}
+        node-version-file: ${{ steps.resolve.outputs.file }}
         registry-url: ${{ inputs.registry-url }}
 
     - name: ⬢ Fetch dependencies from cache
@@ -28,9 +98,9 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: "**/node_modules"
-        key: yarn-build-${{ hashFiles('**/yarn.lock') }}
+        key: yarn-build-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.setup-node.outputs.node-version }}-${{ hashFiles('**/yarn.lock') }}
         restore-keys: |
-          yarn-build-
+          yarn-build-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.setup-node.outputs.node-version }}-
 
     - name: ⬢ Install dependencies
       if: steps.cache-yarn.outputs.cache-hit != 'true'

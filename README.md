@@ -167,6 +167,32 @@ jobs:
 
 Add `andrewmcodes/actions/setup-node@<full-commit-sha>` after `setup-ruby` if the app builds JavaScript with Yarn.
 
+To lint only the Ruby files a pull request changes, feed `changed-files` into `standard`:
+
+```yml
+  lint-changed:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - id: ruby
+        uses: andrewmcodes/actions/changed-files@<full-commit-sha> # main
+        with:
+          include: '\.(rb|rake|gemspec)$|(^|/)(Gemfile|Rakefile)$'
+          exclude: '^db/schema\.rb$'
+      - if: steps.ruby.outputs.files != ''
+        uses: andrewmcodes/actions/setup-ruby@<full-commit-sha> # main
+        with:
+          checkout: "true"
+      - if: steps.ruby.outputs.files != ''
+        uses: andrewmcodes/actions/standard@<full-commit-sha> # main
+        with:
+          files: ${{ steps.ruby.outputs.files }}
+```
+
 ---
 
 ## Composite actions
@@ -174,10 +200,14 @@ Add `andrewmcodes/actions/setup-node@<full-commit-sha>` after `setup-ruby` if th
 | Action | What it does | Needs |
 | --- | --- | --- |
 | `setup-ruby` | Runs `ruby/setup-ruby` with `bundler-cache: true`. Set `checkout: "true"` to check out the repository first. | A `.ruby-version`, `.tool-versions` or `mise.toml` file |
-| `setup-node` | Sets up Node 20, restores `node_modules` from cache, and runs `yarn --frozen-lockfile` on a cache miss. Inputs: `checkout`, `registry-url`. | `yarn.lock` |
+| `setup-node` | Sets up Node, restores `node_modules` from a cache keyed on OS, architecture, Node version and `yarn.lock`, and runs `yarn --frozen-lockfile` on a cache miss. The Node version comes from the `node-version` input, then `node-version-file`, then `node` or `nodejs` under `[tools]` in `mise.toml` or `.mise.toml`, then `.node-version`, `.nvmrc` or `.tool-versions`, and falls back to Node 20. Inputs: `checkout`, `node-version`, `node-version-file`, `registry-url`. | `yarn.lock` |
 | `brakeman` | `bin/brakeman -q -w2 --format github` | `bin/brakeman` |
 | `bundler-audit` | `bin/bundler-audit --update` | `bin/bundler-audit` |
-| `standard` | `bin/standardrb --format github --parallel` | `bin/standardrb` |
+| `standard` | `bin/standardrb --format github --parallel`. Set `files` to lint only those paths. | `bin/standardrb` |
+| `eslint` | Runs `eslint .` through pnpm, Yarn or npm, picked from `pnpm-lock.yaml` or `yarn.lock` (npm otherwise). Inputs: `files` to lint only those paths, `package-manager` to override detection. Run it after installing dependencies. | `eslint` in `package.json` |
+| `prettier` | Runs `prettier --check --ignore-unknown .` through pnpm, Yarn or npm, detected the same way as `eslint`. Inputs: `files` to check only those paths, `package-manager` to override detection. Run it after installing dependencies. | `prettier` in `package.json` |
+| `zeitwerk-check` | `bin/rails zeitwerk:check`. Set `apt-packages` to install system libraries the app needs to boot, such as `libvips42`. | A Rails app |
+| `changed-files` | Lists the files a pull request adds or modifies as the `files` (space-separated) and `count` outputs. Inputs: `include` and `exclude` (extended regular expressions), `token`. Returns nothing outside a `pull_request` event. Paths containing spaces are not supported. | `pull-requests: read` |
 | `release-please-simple` | Runs Release Please with a manifest config. Inputs: `config-file`, `manifest-file`, `token`. It does not publish; use the [Ruby gem release workflow](#ruby-gem-release-workflow) for gems. | A Release Please config and manifest |
 
 ---
