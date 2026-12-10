@@ -1,27 +1,9 @@
 name: Zeitwerk Check
 description: Eager load a Rails app to check every constant loads from the expected path
 
-inputs:
-  apt-packages:
-    description: "Space-separated apt packages to install before booting the app, such as libvips42"
-    required: false
-    default: ""
-
 runs:
   using: "composite"
   steps:
-    - name: Install apt packages
-      if: ${{ inputs.apt-packages != '' }}
-      shell: bash
-      env:
-        APT_PACKAGES: ${{ inputs.apt-packages }}
-      run: |
-        echo "set man-db/auto-update false" | sudo debconf-communicate >/dev/null
-        sudo dpkg-reconfigure man-db
-        sudo apt-get update -qq
-        read -ra packages <<< "$APT_PACKAGES"
-        sudo apt-get install -y -qq --no-install-recommends "${packages[@]}"
-
     - name: "[Lint] zeitwerk:check"
       shell: bash
       run: bin/rails zeitwerk:check
