@@ -5,8 +5,12 @@ updates:
       - /
       - /hello-world-composite-action
       - /release-please-simple
+      - /eslint
+      - /prettier
       - /setup-node
       - /setup-ruby
+      - /standard
+      - /zeitwerk-check
     schedule:
       interval: weekly
     cooldown:

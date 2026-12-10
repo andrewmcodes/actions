@@ -1,11 +1,13 @@
 # andrewmcodes/actions
 
-Shared GitHub Actions for Ruby gems and Rails apps. Replace a gem's copy-pasted release workflow with one pinned `uses:` line, and get release PRs, changelogs, tags, GitHub Releases and an optional RubyGems.org publish that needs no API key. Composite actions cover the routine CI steps: setting up Ruby and Node, then running Brakeman, bundler-audit and Standard.
+Shared GitHub Actions for Ruby gems and Rails apps. Replace a gem's copy-pasted release workflow with one pinned `uses:` line, and get release PRs, changelogs, tags, GitHub Releases and an optional RubyGems.org publish that needs no API key. Composite actions cover the routine CI steps: setting up Ruby and Node, then running Brakeman, bundler-audit, Standard, `zeitwerk:check`, ESLint and Prettier on the whole project or only the files a pull request changed.
 
 - **No RubyGems secret.** Gems publish through RubyGems.org Trusted Publishing (GitHub OIDC), so there is no long-lived API key to store or rotate.
 - **Publishes what was tagged.** The publish job checks out the release tag and stops if the tag isn't the commit Release Please released, or if the gemspec version doesn't match.
 - **Safe by default.** Publishing is off until a caller sets `publish-rubygems: true`, and it only runs in the workflow run that created the release.
 - **Zero inputs for a typical gem.** Release Please config paths, gem directory and Ruby version all have defaults. The Ruby version comes from the gem's `.ruby-version`, `.tool-versions` or `mise.toml`, or falls back to the latest stable Ruby.
+- **Fast repeat runs.** Standard, ESLint and Prettier keep their result caches between runs, so files that haven't changed are not linted again; `zeitwerk-check` reuses the Bootsnap cache.
+- **Reads `mise.toml`.** `setup-ruby` and `setup-node` take their versions from `mise.toml` when there is no other version file.
 - **Pinned and kept current.** Every third-party action is pinned to a commit SHA, and Dependabot updates the pins weekly.
 
 ```yml
@@ -25,7 +27,7 @@ jobs:
 
 - [Getting started: release a gem](#getting-started-release-a-gem)
 - [Getting started: Rails CI](#getting-started-rails-ci)
-- [Composite actions](#composite-actions)
+- [Composite actions](#composite-actions): inputs, caching, Node version lookup
 - [Ruby gem release workflow](#ruby-gem-release-workflow): inputs, permissions, examples, Trusted Publishing, recovery, limits
 
 ---
@@ -165,7 +167,7 @@ jobs:
       - uses: andrewmcodes/actions/standard@<full-commit-sha> # main
 ```
 
-Add `andrewmcodes/actions/setup-node@<full-commit-sha>` after `setup-ruby` if the app builds JavaScript with Yarn.
+Add `andrewmcodes/actions/setup-node@<full-commit-sha>` after `setup-ruby` if the app builds JavaScript with Yarn, then `eslint` and `prettier` to lint it. Add `zeitwerk-check` to catch autoloading mistakes before deploy.
 
 To lint only the Ruby files a pull request changes, feed `changed-files` into `standard`:
 
@@ -200,15 +202,27 @@ To lint only the Ruby files a pull request changes, feed `changed-files` into `s
 | Action | What it does | Needs |
 | --- | --- | --- |
 | `setup-ruby` | Runs `ruby/setup-ruby` with `bundler-cache: true`. Set `checkout: "true"` to check out the repository first. | A `.ruby-version`, `.tool-versions` or `mise.toml` file |
-| `setup-node` | Sets up Node, restores `node_modules` from a cache keyed on OS, architecture, Node version and `yarn.lock`, and runs `yarn --frozen-lockfile` on a cache miss. The Node version comes from the `node-version` input, then `node-version-file`, then `node` or `nodejs` under `[tools]` in `mise.toml` or `.mise.toml`, then `.node-version`, `.nvmrc` or `.tool-versions`, and falls back to Node 20. Inputs: `checkout`, `node-version`, `node-version-file`, `registry-url`. | `yarn.lock` |
+| `setup-node` | Sets up Node, restores `node_modules` from a cache keyed on OS, architecture, Node version and `yarn.lock`, and runs `yarn --frozen-lockfile` on a cache miss. Inputs: `checkout`, `node-version`, `node-version-file`, `registry-url`. See [Node version lookup](#node-version-lookup). | `yarn.lock` |
 | `brakeman` | `bin/brakeman -q -w2 --format github` | `bin/brakeman` |
 | `bundler-audit` | `bin/bundler-audit --update` | `bin/bundler-audit` |
-| `standard` | `bin/standardrb --format github --parallel`. Set `files` to lint only those paths. | `bin/standardrb` |
-| `eslint` | Runs `eslint .` through pnpm, Yarn or npm, picked from `pnpm-lock.yaml` or `yarn.lock` (npm otherwise). Inputs: `files` to lint only those paths, `package-manager` to override detection. Run it after installing dependencies. | `eslint` in `package.json` |
-| `prettier` | Runs `prettier --check --ignore-unknown .` through pnpm, Yarn or npm, detected the same way as `eslint`. Inputs: `files` to check only those paths, `package-manager` to override detection. Run it after installing dependencies. | `prettier` in `package.json` |
-| `zeitwerk-check` | `bin/rails zeitwerk:check`. Set `apt-packages` to install system libraries the app needs to boot, such as `libvips42`. | A Rails app |
+| `standard` | `bin/standardrb --format github --parallel`, keeping the RuboCop result cache between runs. Inputs: `files` to lint only those paths, `cache: "false"` to skip the cache. | `bin/standardrb` |
+| `eslint` | Runs `eslint .` through pnpm, Yarn or npm, picked from `pnpm-lock.yaml` or `yarn.lock` (npm otherwise), keeping the ESLint cache between runs. Inputs: `files`, `package-manager`, `cache`. Run it after installing dependencies. | ESLint 7.21 or later in `package.json` |
+| `prettier` | Runs `prettier --check --ignore-unknown .` the same way, keeping the Prettier cache between runs. Inputs: `files`, `package-manager`, `cache`. Run it after installing dependencies. | Prettier 3 or later in `package.json` |
+| `zeitwerk-check` | `bin/rails zeitwerk:check`, reusing the Bootsnap cache. Inputs: `apt-packages` for system libraries the app needs to boot, such as `libvips42`; `cache`. | A Rails app |
 | `changed-files` | Lists the files a pull request adds or modifies as the `files` (space-separated) and `count` outputs. Inputs: `include` and `exclude` (extended regular expressions), `token`. Returns nothing outside a `pull_request` event. Paths containing spaces are not supported. | `pull-requests: read` |
 | `release-please-simple` | Runs Release Please with a manifest config. Inputs: `config-file`, `manifest-file`, `token`. It does not publish; use the [Ruby gem release workflow](#ruby-gem-release-workflow) for gems. | A Release Please config and manifest |
+
+### Node version lookup
+
+`setup-node` uses the first of these it finds:
+
+1. The `node-version` input
+2. The `node-version-file` input
+3. `node` or `nodejs` under `[tools]` (or a `[tools.node]` table) in `mise.toml` or `.mise.toml`
+4. `.node-version`, `.nvmrc` or `.tool-versions`
+5. Node 20
+
+A mise value of `lts` becomes `lts/*`.
 
 ---
 

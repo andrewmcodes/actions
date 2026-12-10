@@ -10,15 +10,29 @@ inputs:
     description: "pnpm, yarn or npm. Detected from the lockfile when empty."
     required: false
     default: ""
+  cache:
+    description: "Restore and save the ESLint cache between runs. Needs ESLint 7.21 or later."
+    required: false
+    default: "true"
 
 runs:
   using: "composite"
   steps:
+    - name: Restore ESLint cache
+      if: ${{ inputs.cache == 'true' }}
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/eslint
+        key: eslint-${{ runner.os }}-${{ github.sha }}
+        restore-keys: |
+          eslint-${{ runner.os }}-
+
     - name: "[Lint] ESLint"
       shell: bash
       env:
         FILES: ${{ inputs.files }}
         PACKAGE_MANAGER: ${{ inputs.package-manager }}
+        CACHE: ${{ inputs.cache }}
       run: |
         set -euo pipefail
         manager="$PACKAGE_MANAGER"
@@ -37,5 +51,9 @@ runs:
           npm) runner=(npx --no-install eslint) ;;
           *) echo "Unsupported package-manager: $manager" >&2; exit 1 ;;
         esac
+        cache_args=()
+        if [ "$CACHE" = "true" ]; then
+          cache_args=(--cache --cache-strategy content --cache-location "$RUNNER_TEMP/eslint/.eslintcache")
+        fi
         read -ra paths <<< "${FILES:-.}"
-        "${runner[@]}" "${paths[@]}"
+        "${runner[@]}" "${cache_args[@]}" "${paths[@]}"
