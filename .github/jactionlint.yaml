@@ -1,0 +1,5 @@
+ignores:
+  - rule: obfuscation
+    file: .github/workflows/ruby-gem-release.yml
+    job: release-please
+    reason: Release Please names a non-root package's outputs "<path>--<key>", so the key is built from the validated working-directory input.

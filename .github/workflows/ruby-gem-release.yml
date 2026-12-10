@@ -1,0 +1,197 @@
+name: Ruby gem release
+
+on:
+  workflow_call:
+    inputs:
+      ruby-version:
+        description: Ruby version for ruby/setup-ruby. Empty uses the gem's .ruby-version, .tool-versions or mise.toml when one exists, and the latest stable Ruby otherwise.
+        type: string
+        required: false
+        default: ""
+      config-file:
+        description: Path to the Release Please config file, relative to the repository root.
+        type: string
+        required: false
+        default: release-please-config.json
+      manifest-file:
+        description: Path to the Release Please manifest file, relative to the repository root.
+        type: string
+        required: false
+        default: .release-please-manifest.json
+      working-directory:
+        description: Directory of the gem, relative to the repository root. Must equal the gem's package key in the Release Please config.
+        type: string
+        required: false
+        default: "."
+      publish-rubygems:
+        description: Publish the released gem to RubyGems.org with Trusted Publishing. Off by default.
+        type: boolean
+        required: false
+        default: false
+      rubygems-owner:
+        description: RubyGems.org owner ID. Only needed for the first push of a new gem through a pending Trusted Publisher.
+        type: string
+        required: false
+        default: ""
+    outputs:
+      release-created:
+        description: '"true" when this run created a GitHub Release for the gem.'
+        value: ${{ jobs.release-please.outputs.release-created }}
+      tag-name:
+        description: Tag of the release created in this run.
+        value: ${{ jobs.release-please.outputs.tag-name }}
+      version:
+        description: Version of the release created in this run.
+        value: ${{ jobs.release-please.outputs.version }}
+      sha:
+        description: Commit tagged by the release created in this run.
+        value: ${{ jobs.release-please.outputs.sha }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release-please:
+    name: Release Please
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release-created: ${{ steps.resolve.outputs.release-created }}
+      tag-name: ${{ steps.resolve.outputs.tag-name }}
+      version: ${{ steps.resolve.outputs.version }}
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - name: Run Release Please
+        id: release
+        uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
+        with:
+          token: ${{ github.token }}
+          config-file: ${{ inputs.config-file }}
+          manifest-file: ${{ inputs.manifest-file }}
+
+      - name: Resolve the gem's release
+        id: resolve
+        env:
+          PACKAGE_PATH: ${{ inputs.working-directory }}
+          PUBLISH: ${{ inputs.publish-rubygems }}
+          RELEASES_CREATED: ${{ steps.release.outputs.releases_created }}
+          PATHS_RELEASED: ${{ steps.release.outputs.paths_released }}
+          CREATED: ${{ inputs.working-directory == '.' && steps.release.outputs.release_created || steps.release.outputs[format('{0}--release_created', inputs.working-directory)] }}
+          TAG: ${{ inputs.working-directory == '.' && steps.release.outputs.tag_name || steps.release.outputs[format('{0}--tag_name', inputs.working-directory)] }}
+          VERSION: ${{ inputs.working-directory == '.' && steps.release.outputs.version || steps.release.outputs[format('{0}--version', inputs.working-directory)] }}
+          SHA: ${{ inputs.working-directory == '.' && steps.release.outputs.sha || steps.release.outputs[format('{0}--sha', inputs.working-directory)] }}
+        run: |
+          case "$PACKAGE_PATH" in
+            "" | /* | ./* | */ | *..*)
+              echo "::error::working-directory '$PACKAGE_PATH' must be '.' or a relative path such as 'gems/my_gem', written exactly like the package key in the Release Please config."
+              exit 1
+              ;;
+          esac
+          if [ "$CREATED" = "true" ]; then
+            if [ -z "$TAG" ] || [ -z "$VERSION" ] || [ -z "$SHA" ]; then
+              echo "::error::Release Please created a release for '$PACKAGE_PATH' without a tag, version or sha."
+              exit 1
+            fi
+            {
+              echo "release-created=true"
+              echo "tag-name=$TAG"
+              echo "version=$VERSION"
+              echo "sha=$SHA"
+            } >>"$GITHUB_OUTPUT"
+            echo "Release Please created $TAG ($VERSION) at $SHA for '$PACKAGE_PATH'."
+            exit 0
+          fi
+          echo "release-created=false" >>"$GITHUB_OUTPUT"
+          if [ "$RELEASES_CREATED" = "true" ]; then
+            message="Release Please released $PATHS_RELEASED, not '$PACKAGE_PATH'. Check working-directory against the package keys in the Release Please config."
+            if [ "$PUBLISH" = "true" ]; then
+              echo "::error::$message Nothing was published."
+              exit 1
+            fi
+            echo "::warning::$message"
+            exit 0
+          fi
+          echo "No release created for '$PACKAGE_PATH' in this run."
+
+  publish:
+    name: Publish to RubyGems.org
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release-created == 'true' && inputs.publish-rubygems }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.release-please.outputs.tag-name }}
+          persist-credentials: false
+
+      - name: Verify the checkout is the released source
+        env:
+          RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
+          TAG_NAME: ${{ needs.release-please.outputs.tag-name }}
+        run: |
+          head="$(git rev-parse HEAD)"
+          if [ "$head" != "$RELEASE_SHA" ]; then
+            echo "::error::$TAG_NAME resolves to $head, but Release Please released $RELEASE_SHA."
+            exit 1
+          fi
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::notice::Packaging $TAG_NAME at $head, not the pushed commit $GITHUB_SHA."
+          fi
+
+      - name: Choose the Ruby version
+        id: ruby
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          REQUESTED: ${{ inputs.ruby-version }}
+        run: |
+          if [ -n "$REQUESTED" ]; then
+            version="$REQUESTED"
+          elif [ -f .ruby-version ] || [ -f .tool-versions ] || [ -f mise.toml ]; then
+            version="default"
+          else
+            version="ruby"
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "Using ruby-version: $version"
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: ${{ steps.ruby.outputs.version }}
+          working-directory: ${{ inputs.working-directory }}
+
+      - name: Install gems
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          if [ -f Gemfile.lock ]; then
+            bundle config set --local deployment true
+          fi
+          bundle install --jobs 4
+
+      - name: Verify the gemspec version matches the release
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          RELEASE_VERSION: ${{ needs.release-please.outputs.version }}
+        run: |
+          gemspec_version="$(bundle exec ruby -e 'specs = Dir["*.gemspec"]; abort "Expected one gemspec, found #{specs.size}" unless specs.size == 1; puts Gem::Specification.load(specs.first).version')"
+          if [ "$gemspec_version" != "$RELEASE_VERSION" ]; then
+            echo "::error::The gemspec version is $gemspec_version, but Release Please released $RELEASE_VERSION."
+            exit 1
+          fi
+
+      - name: Publish to RubyGems.org
+        uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e # v1.5.0
+        with:
+          owner: ${{ inputs.rubygems-owner }}
+          working-directory: ${{ inputs.working-directory }}
