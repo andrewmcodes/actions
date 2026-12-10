@@ -1,52 +1,142 @@
-# [@andrewmcodes](https://twitter.com/andrewmcodes)/actions
+# andrewmcodes/actions
 
-Composite Actions and Shared Workflows for GitHub Actions
+Shared GitHub Actions for Ruby gems and Rails apps. Replace a gem's copy-pasted release workflow with one pinned `uses:` line, and get release PRs, changelogs, tags, GitHub Releases and an optional RubyGems.org publish that needs no API key. Composite actions cover the routine CI steps: setting up Ruby and Node, then running Brakeman, bundler-audit and Standard.
 
-[![Project Status: WIP – Initial development is in progress, but there has not yet been a stable, usable release suitable for the public.](https://www.repostatus.org/badges/latest/wip.svg)](https://www.repostatus.org/#wip)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-![GitHub commit activity](https://img.shields.io/github/commit-activity/m/andrewmcodes/actions)
-
-## Installation
-
-As of now, this is only meant for my personal use, and is WIP, but usage instructions are below that will ensure if you do use this, it won't change out from under you.
-
-> **Warning**
-> If you decide to use one of these actions, make sure to pin the action to a specific SHA or tag.
-
-To be totally safe, you can fork this repo and use your own fork as the source of the action while I continue to iterate on this.
-
-## Composite Actions
-
-- Setup
-  - `setup-node`
-  - `setup-ruby`
-- Linters
-  - `brakeman`
-  - `bundler-audit`
-  - `standard`
-- Release
-  - `release-please-simple`
-
-## Reusable Workflows
-
-- Release
-  - [`ruby-gem-release`](#ruby-gem-release-workflow): Release Please plus optional RubyGems.org Trusted Publishing for one gem
-
-## Usage/Examples
+- **No RubyGems secret.** Gems publish through RubyGems.org Trusted Publishing (GitHub OIDC), so there is no long-lived API key to store or rotate.
+- **Publishes what was tagged.** The publish job checks out the release tag and stops if the tag isn't the commit Release Please released, or if the gemspec version doesn't match.
+- **Safe by default.** Publishing is off until a caller sets `publish-rubygems: true`, and it only runs in the workflow run that created the release.
+- **Zero inputs for a typical gem.** Release Please config paths, gem directory and Ruby version all have defaults. The Ruby version comes from the gem's `.ruby-version`, `.tool-versions` or `mise.toml`, or falls back to the latest stable Ruby.
+- **Pinned and kept current.** Every third-party action is pinned to a commit SHA, and Dependabot updates the pins weekly.
 
 ```yml
-name: "Ruby on Rails CI"
+jobs:
+  release:
+    permissions: { contents: write, pull-requests: write, id-token: write }
+    uses: andrewmcodes/actions/.github/workflows/ruby-gem-release.yml@<full-commit-sha>
+    with:
+      publish-rubygems: true
+# push to main  → Release Please opens or updates the release PR
+# merge that PR → tag v1.2.3, GitHub Release, my_gem 1.2.3 on RubyGems.org
+```
+
+> **Work in progress, built for my own projects.** Always pin `andrewmcodes/actions` to a full commit SHA, never `@main`, so changes here can't reach your builds unannounced. Forking is fine too. MIT licensed.
+
+---
+
+- [Getting started: release a gem](#getting-started-release-a-gem)
+- [Getting started: Rails CI](#getting-started-rails-ci)
+- [Composite actions](#composite-actions)
+- [Ruby gem release workflow](#ruby-gem-release-workflow): inputs, permissions, examples, Trusted Publishing, recovery, limits
+
+---
+
+## Getting started: release a gem
+
+These steps assume a gem at the repository root, released from `main`.
+
+**1. Add the Release Please config** as `release-please-config.json`. Use your gem's name and version file:
+
+```json
+{
+  "packages": {
+    ".": {
+      "release-type": "ruby",
+      "package-name": "my_gem",
+      "version-file": "lib/my_gem/version.rb",
+      "include-v-in-tag": true
+    }
+  }
+}
+```
+
+**2. Add the manifest** as `.release-please-manifest.json`, with the version the gem is on now:
+
+```json
+{
+  ".": "0.1.0"
+}
+```
+
+**3. Let Actions open pull requests.** In the gem's repository, go to Settings → Actions → General → Workflow permissions and enable "Allow GitHub Actions to create and approve pull requests".
+
+**4. Find the commit to pin:**
+
+```sh
+git ls-remote https://github.com/andrewmcodes/actions refs/heads/main
+```
+
+**5. Add `.github/workflows/release.yml`**, with `<full-commit-sha>` replaced by the SHA from step 4:
+
+```yml
+name: Release
+
 on:
   push:
-    branches: [ main ]
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-caller-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  release:
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    uses: andrewmcodes/actions/.github/workflows/ruby-gem-release.yml@<full-commit-sha> # main
+```
+
+**6. Push a conventional commit** to `main`, such as `feat: add widget`. Release Please opens a release PR. Merging it creates the tag and the GitHub Release.
+
+**7. Turn on publishing** when you're ready:
+
+1. On RubyGems.org, add a Trusted Publisher with Workflow filename `ruby-gem-release.yml` and Workflow Repository `andrewmcodes` / `actions`. See [Trusted Publishing](#trusted-publishing) for every field. A gem that has never been pushed needs a pending publisher.
+2. Add `with: { publish-rubygems: true }` to the `release` job.
+
+The next merged release PR publishes the gem. The [Packaging contract](#packaging-contract) lists what `bundle exec rake release` expects from the gem.
+
+---
+
+## Getting started: Rails CI
+
+**1. Add the binstubs** the lint actions call, for whichever linters you use:
+
+```sh
+bundle add brakeman bundler-audit standard --group development
+bundle binstubs brakeman bundler-audit standard
+```
+
+**2. Commit a Ruby version file** (`.ruby-version`, `.tool-versions` or `mise.toml`). `setup-ruby` reads it.
+
+**3. Add `.github/workflows/ci.yml`**, replacing `<full-commit-sha>` with a commit of this repository (see step 4 above):
+
+```yml
+name: CI
+
+on:
+  push:
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
-        image: postgres:11-alpine
+        image: postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf
         ports:
           - "5432:5432"
         env:
@@ -57,39 +147,40 @@ jobs:
       RAILS_ENV: test
       DATABASE_URL: "postgres://rails:password@localhost:5432/rails_test"
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v3
-      # Add or replace dependency steps here
-      - name: Setup Ruby
-        uses: andrewmcodes/actions/setup-ruby@main
-      # Add or replace database setup steps here
-      - name: Set up database schema
-        run: bin/rails db:schema:load
-      # Add or replace test runners here
-      - name: Run tests
-        run: bin/rake
+      - uses: andrewmcodes/actions/setup-ruby@<full-commit-sha> # main
+        with:
+          checkout: "true"
+      - run: bin/rails db:schema:load
+      - run: bin/rake
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v3
-
-      - name: Setup Ruby
-        uses: andrewmcodes/actions/setup-ruby@main
-
-      - name: Setup Node
-        uses: andrewmcodes/actions/setup-node@main
-
-      - name: Bundler Audit
-        uses: andrewmcodes/actions/bundler-audit@main
-
-      - name: Brakeman
-        uses: andrewmcodes/actions/brakeman@main
-
-      - name: Standard
-        uses: andrewmcodes/actions/standard@main
+      - uses: andrewmcodes/actions/setup-ruby@<full-commit-sha> # main
+        with:
+          checkout: "true"
+      - uses: andrewmcodes/actions/bundler-audit@<full-commit-sha> # main
+      - uses: andrewmcodes/actions/brakeman@<full-commit-sha> # main
+      - uses: andrewmcodes/actions/standard@<full-commit-sha> # main
 ```
+
+Add `andrewmcodes/actions/setup-node@<full-commit-sha>` after `setup-ruby` if the app builds JavaScript with Yarn.
+
+---
+
+## Composite actions
+
+| Action | What it does | Needs |
+| --- | --- | --- |
+| `setup-ruby` | Runs `ruby/setup-ruby` with `bundler-cache: true`. Set `checkout: "true"` to check out the repository first. | A `.ruby-version`, `.tool-versions` or `mise.toml` file |
+| `setup-node` | Sets up Node 20, restores `node_modules` from cache, and runs `yarn --frozen-lockfile` on a cache miss. Inputs: `checkout`, `registry-url`. | `yarn.lock` |
+| `brakeman` | `bin/brakeman -q -w2 --format github` | `bin/brakeman` |
+| `bundler-audit` | `bin/bundler-audit --update` | `bin/bundler-audit` |
+| `standard` | `bin/standardrb --format github --parallel` | `bin/standardrb` |
+| `release-please-simple` | Runs Release Please with a manifest config. Inputs: `config-file`, `manifest-file`, `token`. It does not publish; use the [Ruby gem release workflow](#ruby-gem-release-workflow) for gems. | A Release Please config and manifest |
+
+---
 
 ## Ruby gem release workflow
 
@@ -140,33 +231,6 @@ GitHub checks a reusable workflow's permissions before it evaluates any `if:`, s
 - Settings → Actions → General → Workflow permissions: enable "Allow GitHub Actions to create and approve pull requests", so Release Please can open its PR with `GITHUB_TOKEN`.
 - Commit the Release Please config and manifest. Keep the manifest's current version when moving to this workflow; Release Please reads it to decide what to release next.
 - Release PRs opened with `GITHUB_TOKEN` do not trigger other workflows, so CI does not run on them automatically. That matches an inline Release Please workflow that uses `GITHUB_TOKEN`.
-
-### Minimal caller
-
-Every input has a default, so a gem at the repository root with the standard Release Please files (`release-please-config.json` and `.release-please-manifest.json`) needs no `with:` at all. This caller opens release PRs and creates releases on pushes to `main`. Add `publish-rubygems: true` once the gem has a Trusted Publisher; publishing is the only behavior that must be turned on.
-
-```yml
-name: Release
-
-on:
-  push:
-    branches:
-      - main
-
-concurrency:
-  group: ${{ github.workflow }}-caller-${{ github.ref }}
-  cancel-in-progress: false
-
-permissions: {}
-
-jobs:
-  release:
-    permissions:
-      contents: write
-      pull-requests: write
-      id-token: write
-    uses: andrewmcodes/actions/.github/workflows/ruby-gem-release.yml@<full-commit-sha> # main
-```
 
 ### Example: release-please-demo
 
@@ -304,6 +368,12 @@ Do not use "Re-run all jobs" for this: Release Please finds the release already 
 - Draft releases (`"draft": true`). Release Please may not create the tag for a draft, so the publish checkout fails.
 - Publishing a release that an earlier run created. There is no manual "publish this tag" path; use "Re-run failed jobs" or a new patch release.
 
+---
+
 ## Contributing
 
 Contributions will be welcome once this becomes a little more stable.
+
+## License
+
+[MIT](LICENSE)
