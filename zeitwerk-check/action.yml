@@ -6,10 +6,6 @@ inputs:
     description: "Space-separated apt packages to install before booting the app, such as libvips42"
     required: false
     default: ""
-  cache:
-    description: "Restore and save the Bootsnap cache between runs"
-    required: false
-    default: "true"
 
 runs:
   using: "composite"
@@ -25,13 +21,6 @@ runs:
         sudo apt-get update -qq
         read -ra packages <<< "$APT_PACKAGES"
         sudo apt-get install -y -qq --no-install-recommends "${packages[@]}"
-
-    - name: Restore Bootsnap cache
-      if: ${{ inputs.cache == 'true' }}
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: tmp/cache/bootsnap
-        key: bootsnap-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Gemfile.lock', '.ruby-version', '.tool-versions', 'mise.toml') }}
 
     - name: "[Lint] zeitwerk:check"
       shell: bash

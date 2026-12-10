@@ -6,7 +6,7 @@ Shared GitHub Actions for Ruby gems and Rails apps. Replace a gem's copy-pasted 
 - **Publishes what was tagged.** The publish job checks out the release tag and stops if the tag isn't the commit Release Please released, or if the gemspec version doesn't match.
 - **Safe by default.** Publishing is off until a caller sets `publish-rubygems: true`, and it only runs in the workflow run that created the release.
 - **Zero inputs for a typical gem.** Release Please config paths, gem directory and Ruby version all have defaults. The Ruby version comes from the gem's `.ruby-version`, `.tool-versions` or `mise.toml`, or falls back to the latest stable Ruby.
-- **Fast repeat runs.** Standard, ESLint and Prettier keep their result caches between runs, so files that haven't changed are not linted again; `zeitwerk-check` reuses the Bootsnap cache.
+- **Fast repeat runs.** Standard, ESLint and Prettier keep their result caches between runs, so files that haven't changed are not linted again; `bootsnap-cache` carries Rails' Bootsnap cache from one run to the next.
 - **Reads `mise.toml`.** `setup-ruby` and `setup-node` take their versions from `mise.toml` when there is no other version file.
 - **Pinned and kept current.** Every third-party action is pinned to a commit SHA, and Dependabot updates the pins weekly.
 
@@ -152,6 +152,7 @@ jobs:
       - uses: andrewmcodes/actions/setup-ruby@<full-commit-sha> # main
         with:
           checkout: "true"
+      - uses: andrewmcodes/actions/bootsnap-cache@<full-commit-sha> # main
       - run: bin/rails db:schema:load
       - run: bin/rake
 
@@ -167,7 +168,7 @@ jobs:
       - uses: andrewmcodes/actions/standard@<full-commit-sha> # main
 ```
 
-Add `andrewmcodes/actions/setup-node@<full-commit-sha>` after `setup-ruby` if the app builds JavaScript with Yarn, then `eslint` and `prettier` to lint it. Add `zeitwerk-check` to catch autoloading mistakes before deploy.
+Add `andrewmcodes/actions/setup-node@<full-commit-sha>` after `setup-ruby` if the app builds JavaScript with Yarn, then `eslint` and `prettier` to lint it. Add `zeitwerk-check` to catch autoloading mistakes before deploy, and `bootsnap-cache` before any step that boots Rails.
 
 To lint only the Ruby files a pull request changes, feed `changed-files` into `standard`:
 
@@ -208,7 +209,8 @@ To lint only the Ruby files a pull request changes, feed `changed-files` into `s
 | `standard` | `bin/standardrb --format github --parallel`, keeping the RuboCop result cache between runs. Inputs: `files` to lint only those paths, `cache: "false"` to skip the cache. | `bin/standardrb` |
 | `eslint` | Runs `eslint .` through pnpm, Yarn or npm, picked from `pnpm-lock.yaml` or `yarn.lock` (npm otherwise), keeping the ESLint cache between runs. Inputs: `files`, `package-manager`, `cache`. Run it after installing dependencies. | ESLint 7.21 or later in `package.json` |
 | `prettier` | Runs `prettier --check --ignore-unknown .` the same way, keeping the Prettier cache between runs. Inputs: `files`, `package-manager`, `cache`. Run it after installing dependencies. | Prettier 3 or later in `package.json` |
-| `zeitwerk-check` | `bin/rails zeitwerk:check`, reusing the Bootsnap cache. Inputs: `apt-packages` for system libraries the app needs to boot, such as `libvips42`; `cache`. | A Rails app |
+| `zeitwerk-check` | `bin/rails zeitwerk:check`. Set `apt-packages` to install system libraries the app needs to boot, such as `libvips42`. Put `bootsnap-cache` before it to boot faster. | A Rails app |
+| `bootsnap-cache` | Restores `tmp/cache/bootsnap` and saves it when the job ends, keyed on OS, architecture, `Gemfile.lock` and the Ruby version file. Bootsnap entries are keyed by file content, so a cache from an older commit still serves the files that haven't changed. Add it after `setup-ruby` in any job that boots Rails, such as tests or `zeitwerk-check`. Input: `path`. Output: `cache-hit`. | `bootsnap` in the Gemfile |
 | `changed-files` | Lists the files a pull request adds or modifies as the `files` (space-separated) and `count` outputs. Inputs: `include` and `exclude` (extended regular expressions), `token`. Returns nothing outside a `pull_request` event. Paths containing spaces are not supported. | `pull-requests: read` |
 | `release-please-simple` | Runs Release Please with a manifest config. Inputs: `config-file`, `manifest-file`, `token`. It does not publish; use the [Ruby gem release workflow](#ruby-gem-release-workflow) for gems. | A Release Please config and manifest |
 
