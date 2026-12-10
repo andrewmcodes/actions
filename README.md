@@ -204,7 +204,7 @@ Every action except `changed-files` and `release-please-simple` takes a `working
 
 | Action | What it does | Needs |
 | --- | --- | --- |
-| `setup-ruby` | Runs `ruby/setup-ruby` with `bundler-cache: true`. A `mise.toml` value of `ruby = "latest"` installs the latest stable Ruby. Inputs: `checkout`, `ruby-version`. Output: `ruby-version`. | A `.ruby-version`, `.tool-versions` or `mise.toml` file |
+| `setup-ruby` | Runs `ruby/setup-ruby` with `bundler-cache: true`. A `mise.toml` value of `ruby = "latest"` installs the latest stable Ruby. Inputs: `checkout`, `ruby-version`. | A `.ruby-version`, `.tool-versions` or `mise.toml` file |
 | `setup-node` | Sets up Node, restores `node_modules` from a cache keyed on OS, architecture, Node version and `yarn.lock`, and runs `yarn --frozen-lockfile` on a cache miss. Inputs: `checkout`, `node-version`, `node-version-file`, `registry-url`. See [Node version lookup](#node-version-lookup). | `yarn.lock` |
 | `brakeman` | `bin/brakeman -q -w2 --format github` | `bin/brakeman` |
 | `bundler-audit` | `bin/bundler-audit --update` | `bin/bundler-audit` |

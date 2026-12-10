@@ -15,11 +15,6 @@ inputs:
     required: false
     default: "."
 
-outputs:
-  ruby-version:
-    description: "The Ruby version that was installed"
-    value: ${{ steps.setup-ruby.outputs.ruby-version }}
-
 runs:
   using: "composite"
   steps:
@@ -44,7 +39,6 @@ runs:
         echo "version=$version" >> "$GITHUB_OUTPUT"
 
     - name: 💎 Setup Ruby
-      id: setup-ruby
       uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
       with:
         ruby-version: ${{ steps.resolve.outputs.version }}

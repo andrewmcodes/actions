@@ -43,17 +43,13 @@ jobs:
           persist-credentials: false
 
       - name: setup-ruby
-        id: ruby
         uses: ./setup-ruby
         with:
           working-directory: ${{ env.RAILS_APP }}
 
       - name: Check setup-ruby installed Ruby and the bundle
         working-directory: ${{ env.RAILS_APP }}
-        env:
-          RUBY_VERSION_OUTPUT: ${{ steps.ruby.outputs.ruby-version }}
         run: |
-          test -n "$RUBY_VERSION_OUTPUT"
           ruby -v
           bundle check
 
@@ -163,7 +159,7 @@ jobs:
           EXPECTED: ${{ matrix.expected }}
         run: |
           case "$EXPECTED" in
-            latest) expected=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r '.[0].version') ;;
+            latest) expected=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r 'map(select(.version | contains("-") | not))[0].version') ;;
             lts) expected=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r 'map(select(.lts != false))[0].version') ;;
             *) expected="v$EXPECTED" ;;
           esac
